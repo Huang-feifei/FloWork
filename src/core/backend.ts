@@ -16,7 +16,6 @@ import {
 	type SshHost,
 	type SshTestResult,
 } from "@shared/protocol";
-import type { KernelUpdateController } from "@shared/kernel";
 import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
@@ -53,9 +52,8 @@ export interface BackendHost {
 	shell: AppInfo["shell"];
 	version: string;
 	spawnWorker: WorkerSpawner;
-	/** 独立内核更新仅由桌面外壳提供。 */
-	kernelUpdates?: KernelUpdateController;
-	restartForKernel?: () => Promise<void>;
+	/** 桌面应用内置的 Pi 版本。 */
+	piVersion?: string;
 	/** 系统原生文件夹对话框 */
 	pickFolder?: () => Promise<string | null>;
 	/** 系统原生文件夹对话框（多选） */
@@ -96,7 +94,6 @@ export class Backend {
 	private readonly preview = new PreviewServer();
 
 	constructor(private readonly host: BackendHost) {
-		host.kernelUpdates?.onChange((status) => this.push({ type: "kernel_update", status }));
 		this.hosts = new HostStore(undefined, host.secrets);
 		this.databases = new DatabaseManager(this.hosts, host.secrets);
 		this.workers = new WorkerManager(host.spawnWorker, (event) => this.push({ type: "auth", event }));
@@ -154,27 +151,11 @@ export class Backend {
 			case "app.info":
 				return {
 					version: this.host.version,
-					versions: { ...process.versions, pi: this.host.kernelUpdates?.status().current.piVersion },
+					versions: { ...process.versions, pi: this.host.piVersion },
 					agentDir: getPiAgentDir(),
 					shell: this.host.shell,
 					ssh: sshBinary(),
 				} satisfies AppInfo;
-			case "kernel.status":
-			case "kernel.check":
-			case "kernel.install":
-			case "kernel.useBundled": {
-				const updates = this.host.kernelUpdates;
-				if (!updates) throw new Error("独立内核更新仅支持桌面版");
-				if (method === "kernel.status") return updates.status();
-				if (method === "kernel.check") return updates.check();
-				if (method === "kernel.install") return updates.install();
-				return updates.useBundled();
-			}
-			case "kernel.restart":
-				if (!this.host.restartForKernel || !this.host.kernelUpdates?.status().pending) throw new Error("没有待生效的内核更新");
-				if (this.workers.hasBusySessions()) throw new Error("有会话正在运行或等待交互，请先结束或中断任务再重启");
-				await this.host.restartForKernel();
-				return null;
 			case "app.pickFolder":
 				if (!this.host.pickFolder) throw new Error("当前外壳不支持系统文件夹对话框");
 				return this.host.pickFolder();

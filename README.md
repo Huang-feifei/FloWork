@@ -94,7 +94,7 @@ pi worker ── src/worker（Electron utilityProcess）
 - **适配层**：pi 的类型只在 `src/worker/adapter.ts` 中解读，界面只依赖 `src/shared/protocol.ts`。升级 pi 时优先检查适配层。pi 版本锁定在 `1.7.0`。
 - **应用请求安全边界**：仅通过 preload 的 Electron IPC 暴露类型化 API，主进程校验请求来自应用窗口的主框架与合法应用地址；不监听应用控制端口。
 - **内置浏览器**：网页由主进程的 Electron `WebContentsView` 承载，渲染进程只通过 IPC 下发标签命令与视口矩形，网页内容不进入应用渲染进程；网页运行在独立隔离 session 中，权限、下载、非 HTTP(S) 导航与应用自身地址一律拒绝（详见「发布版的安全边界」）。
-- **运行时**：桌面主进程与 pi worker 使用 Electron 自带的 Node，不依赖用户另行安装 Node。源码开发要求 Node ≥ 22.19（项目 `.nvmrc` 为 24.21.0）。内核发行与部分独立测试工具通过 `scripts/runtime.mjs` 选择合适的 Node（当前 Node → `FLOWORK_NODE` → nvm → Electron Node 模式），这不提供独立应用后端。
+- **运行时**：桌面主进程与 pi worker 使用 Electron 自带的 Node，不依赖用户另行安装 Node。源码开发要求 Node ≥ 22.19（项目 `.nvmrc` 为 24.21.0）。部分独立测试工具通过 `scripts/runtime.mjs` 选择合适的 Node（当前 Node → `FLOWORK_NODE` → nvm → Electron Node 模式），这不提供独立应用后端。
 
 ## 目录
 
@@ -124,7 +124,7 @@ src/
     src/api/                Electron IPC Transport 与类型化 API
     src/lib/session-tree.ts 会话树压平与当前分支计算（供窄轨使用）
     src/components/settings 设置页：模型供应商 / 自定义端点 / 偏好设置 / 子代理 / 配置文件
-scripts/                    内核发行、桌面截图与隔离 Electron / IPC 回归脚本
+scripts/                    桌面截图与隔离 Electron / IPC 回归脚本
 ```
 
 ## pi 配置目录
@@ -182,19 +182,11 @@ Electron 二进制在首次运行（`npm run dev`）与打包（`npm run pack:wi
 - **单实例**：启动时申请单实例锁，重复启动会把已有窗口叫到前台后退出。projects.json / hosts.json / databases.json 的写入队列都在进程内，双开会互相覆盖。
 - **崩溃与日志**：主进程未捕获异常 / 未处理的 Promise 拒绝、渲染进程崩溃都会写入 `~/.flowork/logs/main.log`（超过 2 MiB 轮换为 main.log.1）。渲染进程崩溃时提示重新加载，重载 / 崩溃都会回收该界面名下的会话（后台 worker 不会变成没人能连的孤儿进程）；连续崩溃 3 次直接退出不再弹框。
 
-## 独立内核更新（桌面版）
+## Pi 内核随桌面版更新
 
-用户可在 **设置 → 内核更新** 安装维护者本地测试并签名批准的官方 Pi 版本，重启后生效，无需重新安装 FloWork。官方发布新版不代表自动放行；支持恢复内置内核，启动自检失败自动回退。
+Pi 固定随 FloWork 桌面安装包发布，应用启动时始终使用安装包内置的版本。不再提供独立内核更新、签名内核包发布或重启切换入口；更新 Pi 请使用「帮助 → 检查应用更新」安装新版 FloWork。
 
-GitHub Releases 同时存放 **维护者测试并签名批准的完整内核包及兼容清单**。维护者从官方 npm 获取锁定的 Pi SDK 与运行依赖后打包；客户端只从 GitHub 下载完整包、核对签名与 SHA-256，不安装 npm 依赖。继续使用当前应用内置的 Worker 适配层，不远程替换适配代码。仓库已指向 `Huang-feifei/FloWork`，正式 Ed25519 公钥已配置；客户端需使用包含此信任根的新构建。配置完成不代表已上传内核 Release。私有仓库自测可由主进程环境注入临时 GitHub Token，仓库公开后用户无需登录。
-
-配置密钥、本地测试与批准官方版本、GitHub Actions 发布步骤见 **[独立内核更新指南](docs/kernel-updates.md)**。
-
-```bash
-npm run kernel:keygen                         # 首次生成发行密钥（私钥已加入忽略目录）
-npm run kernel:approve -- --version 1.0.1 --key .kernel-keys/signing-private.pem # 完整包 + 签名清单
-node scripts/test-kernel.mjs                   # 离线更新回归，不调用模型
-```
+旧版下载的内核目录及选择记录不再读取，也不会自动删除；现有认证、配置、会话记录和项目文件保持不变。
 
 ## 已实现
 

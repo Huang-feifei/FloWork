@@ -1,6 +1,6 @@
 # 数据库工作台
 
-主应用的数据库模块（不是 `flowork-desktop.vetd/` 中的示例数据），与 Pi 会话和内核更新互相独立。由 Electron 桌面主进程承载后端，界面通过 IPC 访问。
+主应用的数据库模块（不是 `flowork-desktop.vetd/` 中的示例数据），与 Pi 会话互相独立。由 Electron 桌面主进程承载后端，界面通过 IPC 访问。
 
 ## 入口与连接
 

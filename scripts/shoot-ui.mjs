@@ -386,12 +386,12 @@ const verifyDesktopStart = `(async () => {
 	await until(() => !document.contains(input), 'Esc 未关闭命令搜索');
 	go('设置');
 	const filter = await until(() => document.querySelector('input[aria-label="查找设置"]'), '设置搜索未加载');
-	Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(filter, '内核');
+	Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(filter, '外观');
 	filter.dispatchEvent(new Event('input', { bubbles: true }));
 	const category = await until(() => {
 		const results = [...document.querySelectorAll('nav[aria-label="设置分类"] button')];
-		return results.length === 1 && results[0].textContent.includes('内核更新') && results[0];
-	}, '设置搜索未筛出内核更新');
+		return results.length === 1 && results[0].textContent.includes('外观') && results[0];
+	}, '设置搜索未筛出外观设置');
 	category.click();
 	await until(() => category.getAttribute('aria-current') === 'page', '筛选项未切换设置页');
 	go('远程主机（SSH）');

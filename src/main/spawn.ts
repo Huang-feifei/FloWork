@@ -1,15 +1,11 @@
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { KERNEL_PROTOCOL_VERSION } from "@shared/kernel";
-import { WorkerClient } from "../core/worker-manager";
 import { utilityProcess } from "electron";
 import type { MainToWorker, WorkerToMain } from "@shared/protocol";
 import type { WorkerSpawner } from "../core/worker-process";
 
 const WORKER_PATH = join(import.meta.dirname, "pi-worker.js");
 
-/** 桌面版：以 Electron utilityProcess 启动 pi worker（使用 Electron 自带的 Node） */
+/** 以 Electron 自带的 Node 启动 Worker；隔离桌面入口可指定其构建产物路径。 */
 export const createUtilitySpawner = (entry: string): WorkerSpawner => ({ serviceName, env }) => {
 	const proc = utilityProcess.fork(entry, [], { serviceName, stdio: "pipe", env });
 	return {
@@ -23,29 +19,5 @@ export const createUtilitySpawner = (entry: string): WorkerSpawner => ({ service
 	};
 };
 
+/** 正常桌面启动固定使用应用安装包内置的 pi worker。 */
 export const spawnUtilityWorker = createUtilitySpawner(WORKER_PATH);
-export const bundledWorkerEntry = WORKER_PATH;
-export const bundledAdapterEntry = join(import.meta.dirname, "kernel-adapter/pi-worker.js");
-
-/** 隔离配置目录，确认完整 Worker 可导入、协议一致且请求/响应可用；不调用模型。 */
-export async function probeUtilityKernel(entry: string): Promise<void> {
-	const directory = await mkdtemp(join(tmpdir(), "flowork-kernel-probe-"));
-	try {
-		const spawn = createUtilitySpawner(entry);
-		for (const role of ["service", "session"] as const) {
-			const { client, state } = await WorkerClient.start((options) => spawn({
-				...options,
-				env: { ...options.env, FLOWORK_DATA_DIR: directory, FLOWORK_PI_AGENT_DIR: directory, PI_CODING_AGENT_DIR: directory },
-			}), { role, cwd: directory });
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			try {
-				const result = await Promise.race([
-					client.send(role === "service" ? { type: "ping" } : { type: "get_state" }),
-					new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("内核自检响应超时")), 10_000); }),
-				]) as { protocolVersion?: number };
-				if (role === "service" && result.protocolVersion !== KERNEL_PROTOCOL_VERSION) throw new Error("内核自检失败：Worker 协议版本不一致");
-				if (role === "session" && !state?.sessionId) throw new Error("内核自检失败：无法创建会话");
-			} finally { clearTimeout(timer); await client.shutdown(); }
-		}
-	} finally { await rm(directory, { recursive: true, force: true, maxRetries: 3 }); }
-}

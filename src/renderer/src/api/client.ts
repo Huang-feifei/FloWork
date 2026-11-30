@@ -35,13 +35,6 @@ export const api = {
 		saveQuery: (connectionId: string, name: string, sql: string) => call("database.saveQuery", { connectionId, name, sql }),
 		removeQuery: (id: string) => call("database.removeQuery", { id }),
 	},
-	kernel: {
-		status: () => call("kernel.status", undefined),
-		check: () => call("kernel.check", undefined),
-		install: () => call("kernel.install", undefined),
-		useBundled: () => call("kernel.useBundled", undefined),
-		restart: () => call("kernel.restart", undefined),
-	},
 	pickFolder: () => call("app.pickFolder", undefined),
 	pickFolders: () => call("app.pickFolders", undefined),
 	projects: {

@@ -14,7 +14,6 @@ import { CustomProvidersTab } from "./CustomProvidersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { SubagentTab } from "./SubagentTab";
 import { McpTab } from "./McpTab";
-import { KernelTab } from "./KernelTab";
 import { RawConfigTab } from "./RawConfigTab";
 import { ResourcesTab } from "./ResourcesTab";
 
@@ -46,7 +45,6 @@ const GROUPS: Array<{ title: string; tabs: Tab[] }> = [
 			{ id: "preferences", label: "偏好设置", icon: "settings", desc: "默认模型、工具、Shell、代理等 pi 设置，写入 settings.json。" },
 			{ id: "appearance", label: "外观", icon: "palette", desc: "主题、强调色、字体与窗口背景；只保存在本机，不改变会话与模型行为。" },
 			{ id: "raw", label: "配置文件", icon: "file-json", desc: "直接编辑 settings.json 与 models.json。" },
-			{ id: "kernel", label: "内核更新", icon: "cpu", desc: "通过 GitHub Releases 独立更新 Pi 内核，无需重新安装 FloWork。" },
 		],
 	},
 ];
@@ -96,7 +94,6 @@ export function SettingsView() {
 					{tab === "preferences" && <PreferencesTab />}
 					{tab === "appearance" && <AppearanceTab />}
 					{tab === "raw" && <RawConfigTab />}
-					{tab === "kernel" && <KernelTab />}
 					{info?.agentDir && <p className="mt-7 truncate border-t border-border pt-3 text-[11px] text-muted" title={info.agentDir}>配置目录 <span className="font-mono">{info.agentDir}</span></p>}
 				</article>
 			</div>

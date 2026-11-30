@@ -3,21 +3,19 @@ import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, dialog, nativeTheme, safeStorage, shell } from "electron";
-import kernelConfig from "../../kernel.config.json";
 import appPackage from "../../package.json";
 import { windowColor } from "@shared/window-colors";
 import { Backend } from "../core/backend";
-import { KernelUpdater } from "../core/kernel-updater";
 import { BrowserManager } from "./browser";
 import { registerIpc, RENDERER_CLIENT_ID } from "./ipc";
 import { logError, logLine, currentLogFile } from "./log";
 import { runSmokeTest } from "./smoke";
 import { runUIScreenshot } from "./screenshot";
-import { bundledAdapterEntry, bundledWorkerEntry, createUtilitySpawner, probeUtilityKernel } from "./spawn";
+import { spawnUtilityWorker } from "./spawn";
 
 const isSmoke = process.argv.includes("--smoke");
 const isUIShot = process.argv.includes("--ui-screenshot");
-// 测试和截图隔离 Electron 自身的数据，不读取真实用户的缓存与内核选择。
+// 测试和截图隔离 Electron 自身的数据，不读取真实用户的缓存。
 if (process.env.FLOWORK_DATA_DIR) app.setPath("userData", join(process.env.FLOWORK_DATA_DIR, "electron"));
 if (isUIShot && (app.isPackaged || !process.env.FLOWORK_DATA_DIR)) throw new Error("界面截图仅支持隔离数据目录下的未打包应用");
 
@@ -76,45 +74,14 @@ function isAppUrl(url: string): boolean {
 	}
 }
 
-// 私有仓库测试凭据只留在主进程更新器内，不继承到 Pi / 数据库等子进程。
-const kernelGithubToken = process.env.FLOWORK_KERNEL_GITHUB_TOKEN;
+// 不让旧版的独立内核发布凭据继承到 Pi / 数据库等子进程。
 delete process.env.FLOWORK_KERNEL_GITHUB_TOKEN;
-const kernelUpdates = new KernelUpdater({
-	directory: () => join(app.getPath("userData"), "kernels"),
-	repository: kernelConfig.repository,
-	publicKey: kernelConfig.publicKey,
-	githubToken: kernelGithubToken,
-	appVersion: app.getVersion(),
-	nodeVersion: process.versions.node,
-	electronVersion: process.versions.electron,
-	platform: process.platform,
-	arch: process.arch,
-	bundled: { version: kernelConfig.bundledVersion, piVersion: appPackage.dependencies["@earendil-works/pi-coding-agent"], entry: bundledWorkerEntry },
-	adapterEntry: bundledAdapterEntry,
-	probe: probeUtilityKernel,
-});
 
 const backend = new Backend({
 	shell: "electron",
 	version: app.getVersion(),
-	spawnWorker: (options) => createUtilitySpawner(kernelUpdates.workerEntry)(options),
-	kernelUpdates,
-	restartForKernel: async () => {
-		const options = {
-			type: "question" as const,
-			buttons: ["取消", "重启并应用内核"], defaultId: 0, cancelId: 0,
-			message: "重启 FloWork 以切换内核？",
-			detail: "打开的会话将关闭，终端连接与尚未完成的登录会中断。已保存的会话记录和配置不会删除。",
-		};
-		const result = mainWindow ? await dialog.showMessageBox(mainWindow, options) : await dialog.showMessageBox(options);
-		if (result.response !== 1) return;
-		if (backend.workers.hasBusySessions()) throw new Error("有会话正在运行，请先结束或中断任务");
-		// 先让 IPC 返回；before-quit 会统一释放 worker 与终端。
-		setTimeout(() => {
-			if (backend.workers.hasBusySessions()) return; // IPC 返回后若又开始了任务，不打断新任务。
-			app.relaunch(); app.quit();
-		}, 200);
-	},
+	spawnWorker: spawnUtilityWorker,
+	piVersion: appPackage.dependencies["@earendil-works/pi-coding-agent"],
 	pickFolder: async () => {
 		const options = { properties: ["openDirectory" as const] };
 		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
@@ -278,7 +245,6 @@ function createWindow(show = true): BrowserWindow {
 app.whenReady().then(async () => {
 	if (!primaryInstance) return;
 	logLine("main", `启动 FloWork ${app.getVersion()}（Electron ${process.versions.electron}）`);
-	await kernelUpdates.initialize();
 	registerIpc(backend, () => mainWindow, (win) => browsers.get(win), isAppUrl, restartForAppUpdate);
 	mainWindow = createWindow(!isSmoke && !isUIShot);
 

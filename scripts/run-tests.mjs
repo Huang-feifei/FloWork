@@ -18,7 +18,6 @@ const reportDir = mkdtempSync(join(root, "out/test-results-"));
 process.on("exit", () => rmSync(reportDir, { recursive: true, force: true }));
 
 const SUITES = [
-	{ name: "kernel", file: "scripts/test-kernel.mjs", needsBuild: false },
 	{ name: "app-update", file: "scripts/test-app-update.mjs", needsBuild: false },
 	{ name: "image-size", file: "scripts/test-image-size.mjs", needsBuild: false },
 	{ name: "database", file: "scripts/test-database.mjs", needsBuild: false },

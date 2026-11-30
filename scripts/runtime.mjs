@@ -1,4 +1,4 @@
-/** 开发与发行验证工具使用的 Node 运行时选择；桌面应用始终使用 Electron 自带的 Node。 */
+/** 开发与测试工具使用的 Node 运行时选择；桌面应用始终使用 Electron 自带的 Node。 */
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -50,7 +50,7 @@ function nvmNodeCandidates() {
 }
 
 /**
- * 选择运行开发、测试与内核发行工具的 Node，依次尝试：
+ * 选择运行开发与测试工具的 Node，依次尝试：
  * 1. 当前 Node（≥ 22.19 时）；
  * 2. 环境变量 FLOWORK_NODE 指定的 Node；
  * 3. nvm 已安装的 Node 中满足要求的最高版本；
