@@ -32,15 +32,21 @@ function imagesOf(content: ContentBlock[]): ImageAttachment[] {
 	return content.filter((b): b is ImageAttachment => b.type === "image");
 }
 
+const turnClock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
 function UserLine({ message }: { message: Extract<ChatMessage, { role: "user" }> }) {
 	// 图片单独渲染，文本里不再插占位符，避免污染 /skill: 解析
 	const text = message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
 	const images = imagesOf(message.content);
 	const skill = parseSkillInvocation(text);
+	const time = new Date(message.timestamp);
 	return (
-		<div>
-			<p className="mb-2 text-[13px] font-semibold">你</p>
-			<div className="fw-chat-request rounded-lg px-4 py-3">
+		<div className="fw-log-row">
+			<div className="fw-log-label">
+				<p className="fw-transcript-speaker">你的任务</p>
+				{Number.isFinite(time.getTime()) && <time className="fw-log-time" dateTime={time.toISOString()} title={time.toLocaleString()}>{turnClock.format(time)}</time>}
+			</div>
+			<div className="fw-chat-request">
 				{skill ? <SkillInvocation skill={skill} /> : <div className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">{text}</div>}
 				{images.length > 0 && (
 					<div className="mt-1 flex flex-wrap gap-2">
@@ -98,53 +104,51 @@ const TurnBlocksView = memo(function TurnBlocksView({
 	onOpenPanel: () => void;
 }) {
 	return (
-		<div className="space-y-3">
-			{blocks.length > 0 && (
-				<p className="flex items-center gap-2 text-[13px] font-semibold">
-					<span className="text-primary" aria-hidden="true">✻</span> FloWork
-				</p>
-			)}
-			{blocks.map((block) => {
-				if (block.type === "execution") {
-					return (
-						<ExecutionTree
-							key={block.group.id}
-							group={block.group}
-							folded={folded}
-							onOpenPanel={onOpenPanel}
-						/>
-					);
-				}
+		<div className="fw-log-row">
+			{blocks.length > 0 && <div className="fw-log-label fw-log-assistant"><p className="fw-transcript-speaker">FloWork</p></div>}
+			<div className="fw-log-events min-w-0 space-y-3">
+				{blocks.map((block) => {
+					if (block.type === "execution") {
+						return (
+							<ExecutionTree
+								key={block.group.id}
+								group={block.group}
+								folded={folded}
+								onOpenPanel={onOpenPanel}
+							/>
+						);
+					}
 
-				if (block.type === "text") {
-					return (
-						<div key={block.id} className="text-[14.5px] leading-[1.85] break-words">
-							{block.text && (
-								<div>
-									<Markdown text={block.text} />
-									{block.live && <span className="term-cursor" />}
-								</div>
-							)}
-							{block.stopReason === "error" && (
-								<Gutter mark="✗" className="text-err">
-									<span className="text-err">{block.errorMessage || "请求失败"}</span>
-								</Gutter>
-							)}
-							{block.stopReason === "aborted" && (
-								<Gutter mark="⎿" className="text-muted">
-									<span className="text-muted">已中断</span>
-								</Gutter>
-							)}
-						</div>
-					);
-				}
+					if (block.type === "text") {
+						return (
+							<div key={block.id} className="fw-transcript-answer">
+								{block.text && (
+									<div>
+										<Markdown text={block.text} />
+										{block.live && <span className="term-cursor" />}
+									</div>
+								)}
+								{block.stopReason === "error" && (
+									<Gutter mark="✗" className="text-err">
+										<span className="text-err">{block.errorMessage || "请求失败"}</span>
+									</Gutter>
+								)}
+								{block.stopReason === "aborted" && (
+									<Gutter mark="⎿" className="text-muted">
+										<span className="text-muted">已中断</span>
+									</Gutter>
+								)}
+							</div>
+						);
+					}
 
-				if (block.type === "note") {
-					return <NoteLine key={block.id} kind={block.kind} text={block.text} />;
-				}
+					if (block.type === "note") {
+						return <NoteLine key={block.id} kind={block.kind} text={block.text} />;
+					}
 
-				return null;
-			})}
+					return null;
+				})}
+			</div>
 		</div>
 	);
 });
@@ -190,7 +194,7 @@ function LoadEarlier({ hidden, onMore, onAll }: { hidden: number; onMore: () => 
 		return () => observer.disconnect();
 	}, [onMore]);
 	return (
-		<div ref={ref} className="flex items-center justify-center gap-3 rounded-full bg-panel-2 py-1.5 text-[12.5px] text-muted">
+		<div ref={ref} className="fw-transcript-history">
 			<span>更早还有 {hidden} 条消息未显示</span>
 			<button type="button" onClick={onMore} className="font-medium text-primary hover:underline">
 				再显示 {Math.min(MORE_ROWS, hidden)} 条
@@ -257,7 +261,7 @@ export function Transcript() {
 	}, [messages]);
 
 	return (
-		<div className="flex flex-col gap-6">
+		<div className="fw-transcript">
 			{hidden > 0 && <LoadEarlier hidden={hidden} onMore={showMore} onAll={showAll} />}
 
 			{leadingNotes.map((n, i) => (
@@ -282,7 +286,7 @@ export function Transcript() {
 				);
 
 				return (
-					<div key={key} data-entry-id={turn.user.entryId} className="space-y-4">
+					<div key={key} data-entry-id={turn.user.entryId} className="fw-transcript-turn">
 						{/* 用户提问行 */}
 						<UserLine message={turn.user} />
 

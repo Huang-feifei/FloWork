@@ -70,13 +70,36 @@ function StatusMark({ pid }: { pid: string }) {
 	return null;
 }
 
+interface SessionSelection {
+	selected: Set<string>;
+	deleting: boolean;
+	toggle: (key: string) => void;
+}
+
+const choiceKey = (path: string, handleId = "") => path ? `file:${normalizedPath(path)}` : `draft:${handleId}`;
+
+function SessionCheckbox({ selection, choice, label, disabled }: { selection?: SessionSelection; choice: string; label: string; disabled: boolean }) {
+	if (!selection) return null;
+	return (
+		<input
+			type="checkbox"
+			aria-label={`选择会话：${label}`}
+			checked={selection.selected.has(choice)}
+			disabled={disabled || selection.deleting}
+			onChange={() => selection.toggle(choice)}
+			className="ml-2.5 size-3.5 shrink-0 cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-40"
+		/>
+	);
+}
+
 /** 一条历史会话：点击打开；右键或 ⋯ 菜单重命名 / 删除 */
-function SessionRow({ project, session }: { project: Project; session: SessionSummary }) {
+function SessionRow({ project, session, selection }: { project: Project; session: SessionSummary; selection?: SessionSelection }) {
 	const busy = useApp((s) => s.sessionBusy(project.id, session.path));
 	const pending = useApp((s) => s.sessionOperation(project.id, session.path));
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const label = session.name || session.firstMessage || "（空会话）";
-	const locked = project.missing || !!pending;
+	const locked = project.missing || !!pending || !!selection?.deleting;
+	const choice = choiceKey(session.path);
 
 	const rename = async () => {
 		const value = await askText({
@@ -107,11 +130,13 @@ function SessionRow({ project, session }: { project: Project; session: SessionSu
 				e.preventDefault();
 				setMenu({ x: e.clientX, y: e.clientY });
 			}}
-			className="group/session relative flex items-center rounded-[10px] hover:bg-panel-2"
+			className={`group/session relative flex items-center rounded-[10px] ${selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
 		>
+			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
 				type="button"
-				onClick={() => void useApp.getState().openProject(project.id, session.path)}
+				disabled={locked || (!!selection && busy)}
+				onClick={() => selection ? selection.toggle(choice) : void useApp.getState().openProject(project.id, session.path)}
 				title={label}
 				className="min-w-0 flex-1 px-2.5 py-1.5 text-left"
 			>
@@ -128,7 +153,7 @@ function SessionRow({ project, session }: { project: Project; session: SessionSu
 					setMenu({ x: rect.left, y: rect.bottom + 4 });
 				}}
 				title="会话操作"
-				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/session:visible hover:bg-panel-2 hover:text-fg disabled:opacity-40"
+				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/session:visible group-focus-within/session:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
 			>
 				<Icon
 					name="ellipsis"
@@ -143,14 +168,32 @@ function SessionRow({ project, session }: { project: Project; session: SessionSu
 /** 项目下打开中的会话（标签）：点击切换，× 关闭 */
 const EMPTY_HANDLES: string[] = [];
 
-function OpenSessionRow({ project, handleId }: { project: Project; handleId: string }) {
+function OpenSessionRow({ project, handleId, selection }: { project: Project; handleId: string; selection?: SessionSelection }) {
 	const info = useApp(useShallow((s) => selectOpenSession(s, handleId)));
+	const pending = useApp((s) => s.sessionOperation(project.id, info.path || `draft:${handleId}`));
+	const busy = useApp((s) => info.path ? s.sessionBusy(project.id, info.path) : info.busy);
+	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const label = info.name || (info.draft ? "新会话" : "会话");
+	const locked = project.missing || !!pending || !!selection?.deleting;
+	const choice = choiceKey(info.path, handleId);
+	const items: MenuItem[] = [
+		{ label: "关闭会话", disabled: locked, onClick: () => void useApp.getState().closeSession(handleId) },
+		{ label: "删除会话", danger: true, disabled: locked || busy, hint: busy ? "运行中或待确认" : pending ? "处理中" : undefined,
+			onClick: () => void useApp.getState().deleteSessions(project.id, info.path ? [info.path] : [], info.path ? [] : [handleId]) },
+	];
 	return (
-		<div className={`group/open relative flex items-center rounded-[10px] ${info.active ? "bg-primary-soft" : "hover:bg-panel-2"}`}>
+		<div
+			onContextMenu={(e) => {
+				e.preventDefault();
+				if (!locked) setMenu({ x: e.clientX, y: e.clientY });
+			}}
+			className={`group/open relative flex items-center rounded-[10px] ${info.active || selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
+		>
+			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
 				type="button"
-				onClick={() => useApp.getState().activateSession(handleId)}
+				disabled={locked || (!!selection && busy)}
+				onClick={() => selection ? selection.toggle(choice) : useApp.getState().activateSession(handleId)}
 				title={label}
 				className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-left"
 			>
@@ -167,16 +210,29 @@ function OpenSessionRow({ project, handleId }: { project: Project; handleId: str
 			</button>
 			<button
 				type="button"
-				disabled={project.missing}
+				disabled={locked}
 				onClick={() => void useApp.getState().closeSession(handleId)}
 				title="关闭会话"
-				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/open:visible hover:bg-panel-2 hover:text-fg disabled:opacity-40"
+				className="invisible flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/open:visible group-focus-within/open:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
 			>
 				<Icon
 					name="x"
 					className="size-3.5"
 				/>
 			</button>
+			<button
+				type="button"
+				disabled={locked}
+				title="会话操作"
+				onClick={(e) => {
+					const rect = e.currentTarget.getBoundingClientRect();
+					setMenu({ x: rect.left, y: rect.bottom + 4 });
+				}}
+				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/open:visible group-focus-within/open:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
+			>
+				<Icon name="ellipsis" className="size-3.5" />
+			</button>
+			{menu && <Menu items={items} position={menu} onClose={() => setMenu(null)} />}
 		</div>
 	);
 }
@@ -192,27 +248,79 @@ function SessionList({ project }: { project: Project }) {
 				.map(normalizedPath),
 		),
 	);
-	const { newSessionIn } = useApp.getState();
 	const [showAll, setShowAll] = useState(false);
+	const [selecting, setSelecting] = useState(false);
+	const [selected, setSelected] = useState<Set<string>>(new Set());
+	const [deleting, setDeleting] = useState(false);
+	const eligible = useApp(useShallow((s) => {
+		if (!selecting || project.missing) return [];
+		const choices: string[] = [];
+		for (const h of s.projectHandles[project.id] ?? []) {
+			const info = selectOpenSession(s, h);
+			if (!info.busy && !(info.path && s.sessionBusy(project.id, info.path)) && !s.sessionOperation(project.id, info.path || `draft:${h}`)) choices.push(choiceKey(info.path, h));
+		}
+		for (const session of s.projectSessions[project.id] ?? []) {
+			if (!s.sessionBusy(project.id, session.path) && !s.sessionOperation(project.id, session.path)) choices.push(choiceKey(session.path));
+		}
+		return [...new Set(choices)];
+	}));
+	const selectedEligible = eligible.filter((key) => selected.has(key));
+	const toggle = (key: string) => setSelected((previous) => {
+		const next = new Set([...previous].filter((key) => eligible.includes(key)));
+		if (next.has(key)) next.delete(key); else next.add(key);
+		return next;
+	});
+	const selection = selecting ? { selected: new Set(selectedEligible), deleting, toggle } : undefined;
+	const deleteSelected = async () => {
+		const chosen = new Set(selectedEligible);
+		const s = useApp.getState();
+		const paths = (s.projectSessions[project.id] ?? []).filter((session) => chosen.has(choiceKey(session.path))).map((session) => session.path);
+		const drafts: string[] = [];
+		for (const h of s.projectHandles[project.id] ?? []) {
+			const info = selectOpenSession(s, h);
+			if (!chosen.has(choiceKey(info.path, h))) continue;
+			if (info.path) paths.push(info.path); else drafts.push(h);
+		}
+		setDeleting(true);
+		try {
+			await useApp.getState().deleteSessions(project.id, paths, drafts);
+		} finally {
+			setDeleting(false);
+		}
+	};
 	const openSet = new Set(openFiles);
 	const list = (sessions ?? []).filter((s) => !openSet.has(normalizedPath(s.path)));
-	const visible = showAll ? list : list.slice(0, SESSIONS_PREVIEW);
+	const visible = showAll || selecting ? list : list.slice(0, SESSIONS_PREVIEW);
 	const overflow = list.length > SESSIONS_PREVIEW;
 
 	return (
 		<div className="mt-0.5 mb-1 space-y-0.5 pl-6">
-			<button
-				type="button"
-				disabled={project.missing}
-				onClick={() => void newSessionIn(project.id)}
-				className="flex w-full items-center gap-1.5 rounded-[10px] px-2.5 py-1.5 text-left text-[12.5px] text-muted hover:bg-panel-2 hover:text-fg disabled:opacity-40"
-			>
-				<Icon
-					name="plus"
-					className="size-3.5"
-				/>
-				新会话
-			</button>
+			{(selecting || handles.length > 0 || (sessions?.length ?? 0) > 0) && (
+				<div className="rounded-[10px] px-2.5 py-1 text-[11.5px]">
+					{selecting ? (
+						<div className="space-y-1.5">
+							<div className="flex items-center justify-between gap-2">
+								<label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-muted">
+									<input type="checkbox" aria-label="全选可删除会话" checked={eligible.length > 0 && selectedEligible.length === eligible.length}
+										ref={(el) => { if (el) el.indeterminate = selectedEligible.length > 0 && selectedEligible.length < eligible.length; }}
+										disabled={deleting || eligible.length === 0}
+										onChange={() => setSelected(new Set(selectedEligible.length === eligible.length ? [] : eligible))}
+										className="size-3.5 shrink-0 accent-primary" />
+									全选
+								</label>
+								<button type="button" disabled={deleting} onClick={() => { setSelecting(false); setSelected(new Set()); }} className="text-muted hover:text-fg disabled:opacity-40">取消</button>
+							</div>
+							<button type="button" disabled={deleting || selectedEligible.length === 0} onClick={() => void deleteSelected()}
+								className="flex w-full items-center justify-center gap-1 rounded-md bg-err-soft px-2 py-1 text-err hover:bg-err/15 disabled:opacity-40">
+								<Icon name="trash-2" className="size-3" />
+								{deleting ? "处理中…" : `删除所选 (${selectedEligible.length})`}
+							</button>
+						</div>
+					) : (
+						<button type="button" disabled={project.missing} onClick={() => { setSelected(new Set()); setSelecting(true); }} className="text-muted hover:text-fg disabled:opacity-40">批量选择</button>
+					)}
+				</div>
+			)}
 			{handles.length > 0 && (
 				<div className="space-y-0.5">
 					{handles.map((handleId) => (
@@ -220,6 +328,7 @@ function SessionList({ project }: { project: Project }) {
 							key={handleId}
 							project={project}
 							handleId={handleId}
+							selection={selection}
 						/>
 					))}
 				</div>
@@ -227,16 +336,17 @@ function SessionList({ project }: { project: Project }) {
 			{sessions === undefined && <div className="px-2.5 py-1 text-[11.5px] text-faint">加载中…</div>}
 			{list.length > 0 && handles.length > 0 && <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-wide text-faint">历史会话</div>}
 			{/* 展开全部时限制高度并在列表内部滚动，会话再多也不会把侧边栏撑长 */}
-			<div className={showAll && overflow ? "max-h-[42vh] space-y-0.5 overflow-y-auto overscroll-contain" : "space-y-0.5"}>
+			<div className={(showAll || selecting) && overflow ? "max-h-[42vh] space-y-0.5 overflow-y-auto overscroll-contain" : "space-y-0.5"}>
 				{visible.map((s) => (
 					<SessionRow
 						key={s.path}
 						project={project}
 						session={s}
+						selection={selection}
 					/>
 				))}
 			</div>
-			{overflow && (
+			{overflow && !selecting && (
 				<button
 					type="button"
 					onClick={() => setShowAll(!showAll)}
@@ -408,6 +518,16 @@ function ProjectRow({
 						name="ellipsis"
 						className="size-3.5"
 					/>
+				</button>
+				<button
+					type="button"
+					disabled={project.missing}
+					onClick={() => void newSessionIn(project.id)}
+					title={project.hostId ? "新运维会话" : "新会话"}
+					aria-label={`在 ${name} 中${project.hostId ? "新建运维会话" : "新建会话"}`}
+					className="flex size-6 shrink-0 items-center justify-center rounded-full text-muted hover:bg-panel-2 hover:text-fg disabled:opacity-40"
+				>
+					<Icon name="plus" className="size-3.5" />
 				</button>
 			</div>
 			{expanded && <SessionList project={project} />}

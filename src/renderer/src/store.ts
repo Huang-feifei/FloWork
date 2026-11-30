@@ -130,6 +130,8 @@ interface AppState extends SessionSlice {
 	sessionBusy(projectId: string, path: string): boolean;
 	renameSession(projectId: string, path: string, name: string): Promise<void>;
 	deleteSession(projectId: string, path: string): Promise<void>;
+	/** 一次确认后批量删除；未落盘的新会话仅关闭。 */
+	deleteSessions(projectId: string, paths: string[], draftHandleIds?: string[]): Promise<void>;
 	expanded: Record<string, boolean>;
 	unread: Record<string, boolean>;
 
@@ -343,6 +345,8 @@ export interface OpenSession {
 	waiting: number;
 	active: boolean;
 	draft: boolean;
+	path: string;
+	busy: boolean;
 }
 
 export function selectOpenSession(s: AppState, handleId: string): OpenSession {
@@ -358,6 +362,8 @@ export function selectOpenSession(s: AppState, handleId: string): OpenSession {
 		waiting: slice ? waitingCount(slice) : 0,
 		active: s.handleId === handleId,
 		draft: !slice?.state?.sessionFile,
+		path: slice?.state?.sessionFile || "",
+		busy: !!slice && (!!slice.isRunning || !!slice.state?.isStreaming || waitingCount(slice) > 0),
 	};
 }
 
@@ -1071,28 +1077,80 @@ export const useApp = create<AppState>()((set, get) => {
 		},
 
 		async deleteSession(pid, path) {
+			await get().deleteSessions(pid, [path]);
+		},
+
+		async deleteSessions(pid, paths, draftHandleIds = []) {
 			const p = project(pid);
-			if (!p || p.missing || get().sessionOperation(pid, path)) return;
-			if (get().sessionBusy(pid, path)) {
-				get().pushNotice("warning", "该会话正在运行或等待交互，请先中断或结束后再删除");
+			if (!p || p.missing) return;
+			const uniquePaths = [...new Map(paths.filter(Boolean).map((path) => [normalizedPath(path), path])).values()];
+			const drafts = [...new Set(draftHandleIds)];
+			const canDelete = (path: string) => !get().sessionOperation(pid, path) && !get().sessionBusy(pid, path);
+			const canCloseDraft = (handleId: string) => {
+				const info = selectOpenSession(get(), handleId);
+				return (get().projectHandles[pid] ?? []).includes(handleId) && info.draft && !info.busy
+					&& !get().sessionOperation(pid, `draft:${handleId}`);
+			};
+			if (uniquePaths.some((path) => !canDelete(path)) || drafts.some((h) => !canCloseDraft(h))) {
+				get().pushNotice("warning", "所选会话正在运行、等待交互或处理中，请结束后再删除");
 				return;
 			}
-			const summary = get().projectSessions[pid]?.find((s) => normalizedPath(s.path) === normalizedPath(path));
-			if (!(await askConfirm({ title: "删除会话", message: `永久删除会话「${summary?.name || summary?.firstMessage || "（空会话）"}」？\n只删除该会话记录，不删除项目文件，也不删除分叉会话。此操作无法撤销。`, confirmLabel: "删除", danger: true }))) return;
-			const key = operationKey(p.path, path);
-			const targetOwners = owners(p.path, path);
-			const wasOpen = targetOwners.length > 0;
-			set((st) => ({ sessionOperations: { ...st.sessionOperations, [key]: "delete" } }));
+			const count = uniquePaths.length + drafts.length;
+			if (!count) return;
+			const summary = get().projectSessions[pid]?.find((s) => normalizedPath(s.path) === normalizedPath(uniquePaths[0] ?? ""));
+			const openName = uniquePaths.length ? owners(p.path, uniquePaths[0] ?? "")[0]?.[1].state?.sessionName : undefined;
+			const subject = count > 1 ? `所选 ${count} 个会话` : uniquePaths.length ? `会话「${summary?.name || summary?.firstMessage || openName || "（空会话）"}」` : "所选新会话";
+			if (!(await askConfirm({
+				title: count > 1 ? "批量删除会话" : "删除会话",
+				message: `删除${subject}？\n已保存的会话记录将永久删除，尚未保存的新会话将关闭。不删除项目文件，也不删除分叉会话。此操作无法撤销。`,
+				confirmLabel: count > 1 ? `删除 ${count} 个` : "删除", danger: true,
+			}))) return;
+			// 确认框打开期间可能启动任务、关闭标签或将新会话保存，必须再次核验。
+			if (project(pid)?.missing || normalizedPath(project(pid)?.path ?? "") !== normalizedPath(p.path)) return;
+			if (uniquePaths.some((path) => !canDelete(path)) || drafts.some((h) => !canCloseDraft(h))) {
+				get().pushNotice("warning", "所选会话状态已变化，请重新选择后删除");
+				return;
+			}
+			const keys = [...uniquePaths, ...drafts.map((h) => `draft:${h}`)].map((path) => operationKey(p.path, path));
+			set((st) => ({ sessionOperations: { ...st.sessionOperations, ...Object.fromEntries(keys.map((key) => [key, "delete" as const])) } }));
+			let deletedOpen = false;
+			let skipped = 0;
 			try {
-				await api.sessions.delete(p.path, path);
-				for (const [handleId] of targetOwners) clearOwner(handleId);
-				void refreshHistory(p.path);
-				// 删掉的正好是该项目最后一个打开的会话 → 补一个新会话，避免留下空窗
-				if (wasOpen && pid === get().activeProjectId && !(get().projectHandles[pid] ?? []).length) await get().openSessionIn(pid);
-			} catch (error) {
-				get().pushNotice("error", `删除会话失败：${errorText(error)}；原记录保留，可重新打开`);
+				for (const path of uniquePaths) {
+					// 前面的删除请求期间，后续会话也可能开始运行。
+					if (get().sessionBusy(pid, path)) { skipped++; continue; }
+					const targetOwners = owners(p.path, path);
+					try {
+						await api.sessions.delete(p.path, path);
+						set((st) => ({ projectSessions: Object.fromEntries(Object.entries(st.projectSessions).map(([id, sessions]) => [id,
+							normalizedPath(project(id)?.path ?? "") === normalizedPath(p.path)
+								? sessions.filter((session) => normalizedPath(session.path) !== normalizedPath(path)) : sessions,
+						])) }));
+						for (const [handleId] of targetOwners) {
+							if (normalizedPath(sliceOfHandle(handleId)?.state?.sessionFile ?? "") === normalizedPath(path)) clearOwner(handleId);
+						}
+						deletedOpen ||= targetOwners.length > 0;
+					} catch (error) {
+						get().pushNotice("error", `删除会话失败：${errorText(error)}；原记录保留，可重新打开`);
+					}
+				}
+				for (const handleId of drafts) {
+					const info = selectOpenSession(get(), handleId);
+					if (!(get().projectHandles[pid] ?? []).includes(handleId) || !info.draft || info.busy) { skipped++; continue; }
+					try {
+						await api.closeSession(handleId);
+						clearOwner(handleId);
+						deletedOpen = true;
+					} catch (error) {
+						get().pushNotice("error", `关闭新会话失败：${errorText(error)}`);
+					}
+				}
+				if (skipped) get().pushNotice("warning", `${skipped} 个会话状态已变化，未删除，请重新选择`);
+				await refreshHistory(p.path);
+				// 整批完成后最多补一个新会话，而不是每删除一条就新建。
+				if (deletedOpen && pid === get().activeProjectId && !(get().projectHandles[pid] ?? []).length) await get().openSessionIn(pid);
 			} finally {
-				finishOperation(key);
+				for (const key of keys) finishOperation(key);
 			}
 		},
 

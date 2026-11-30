@@ -241,17 +241,18 @@ const waitForReview = `(async () => {
 const verifyUpdateDownload = `(() => {
 	const trigger = document.querySelector('.fw-app-rail .fw-update-trigger');
 	const settings = document.querySelector('.fw-app-rail [title="设置"]');
-	if (!trigger || trigger.dataset.phase !== 'downloading' || !settings || trigger.getBoundingClientRect().bottom > settings.getBoundingClientRect().top) throw new Error('更新入口没有放在左下角设置上方');
+	if (!trigger || trigger.dataset.phase !== 'downloading' || !settings || trigger.getBoundingClientRect().right > settings.getBoundingClientRect().left || Math.abs(trigger.getBoundingClientRect().top - settings.getBoundingClientRect().top) > 2) throw new Error('更新入口没有和设置并排放在顶部');
 	if (document.querySelector('#fw-update-popover')) throw new Error('后台下载不应主动弹出浮层');
 	const progress = trigger.querySelector('progress');
-	if (progress?.value !== 45 || progress.max !== 100 || !trigger.textContent.includes('45%') || !progress.getBoundingClientRect().height) throw new Error('左下角没有直接显示下载进度');
+	if (progress?.value !== 45 || progress.max !== 100 || !trigger.textContent.includes('45%') || !progress.getBoundingClientRect().height) throw new Error('顶部没有直接显示下载进度');
 })()`;
 const verifyUpdateProgress = `(() => {
 	const panel = document.querySelector('#fw-update-popover');
 	const progress = panel?.querySelector('progress');
 	if (progress?.value !== 45 || progress?.max !== 100 || panel.textContent.includes('重启安装')) throw new Error('下载安装前的进度或动作不正确');
 	const rect = panel.getBoundingClientRect();
-	if (rect.left >= 100 || rect.bottom <= innerHeight - 100) throw new Error('更新浮层没有贴近左下角');
+	const trigger = document.querySelector('.fw-deck .fw-update-trigger')?.getBoundingClientRect();
+	if (!trigger || Math.abs(rect.right - trigger.right) > 2 || rect.top < trigger.bottom) throw new Error('更新浮层没有在顶部入口正下方展开');
 })()`;
 const verifyUpdateReady = `(async () => {
 	const button = label => [...document.querySelectorAll('#fw-update-popover button')].find(node => node.textContent.trim() === label);
@@ -259,7 +260,7 @@ const verifyUpdateReady = `(async () => {
 	if (trigger?.dataset.phase !== 'ready' || !button('重启安装') || !button('稍后')) throw new Error('校验完成后未提示可以重启安装');
 	button('稍后').click();
 	await new Promise(resolve => setTimeout(resolve, 60));
-	if (document.querySelector('#fw-update-popover') || !trigger.isConnected) throw new Error('稍后应收起详情，保留左下角入口');
+	if (document.querySelector('#fw-update-popover') || !trigger.isConnected) throw new Error('稍后应收起详情，保留顶部入口');
 	trigger.click();
 })()`;
 
@@ -366,8 +367,46 @@ const verifyRemoteWorkspace = `(async () => {
 	if (catalog().scrollWidth > catalog().clientWidth + 1) throw new Error('远程工作台发生横向溢出');
 })()`;
 
+const verifyDesktopStart = `(async () => {
+	const tick = () => new Promise(resolve => setTimeout(resolve, 40));
+	const until = async (predicate, message) => {
+		for (let i = 0; i < 75; i++) {
+			const value = predicate(); if (value) return value;
+			await tick();
+		}
+		throw new Error(message);
+	};
+	const nav = await until(() => document.querySelector('.fw-app-rail'), '主页缺少统一导航');
+	const go = title => nav.querySelector('button[title="' + title + '"]').click();
+	const search = document.querySelector('.fw-title-search');
+	search.click();
+	const input = await until(() => document.querySelector('input[placeholder^="搜索文件、会话、命令"]'), '标题栏没有打开命令搜索');
+	if (document.activeElement !== input) throw new Error('命令搜索没有获得焦点');
+	input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+	await until(() => !document.contains(input), 'Esc 未关闭命令搜索');
+	go('设置');
+	const filter = await until(() => document.querySelector('input[aria-label="查找设置"]'), '设置搜索未加载');
+	Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(filter, '内核');
+	filter.dispatchEvent(new Event('input', { bubbles: true }));
+	const category = await until(() => {
+		const results = [...document.querySelectorAll('nav[aria-label="设置分类"] button')];
+		return results.length === 1 && results[0].textContent.includes('内核更新') && results[0];
+	}, '设置搜索未筛出内核更新');
+	category.click();
+	await until(() => category.getAttribute('aria-current') === 'page', '筛选项未切换设置页');
+	go('远程主机（SSH）');
+	const create = await until(() => [...document.querySelectorAll('main button')].find(button => button.textContent.trim() === '添加第一台主机'), '没有第一台主机的添加入口');
+	create.click();
+	const dialog = await until(() => document.querySelector('[role="dialog"]'), '添加第一台主机未打开设置表单');
+	dialog.querySelector('button[aria-label="关闭对话框"]').click();
+	await until(() => !document.contains(dialog), '主机表单未关闭');
+	go('开始使用');
+	await until(() => document.querySelector('main[data-view="welcome"] .fw-home-start'), '不能回到主页');
+	if (document.querySelector('.fw-app-rail') !== nav) throw new Error('导航在切页过程中被重建');
+})()`;
+
 const scenes = {
-	welcome: [setView("welcome")],
+	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
 	empty: [`window.__floworkStore.setState({ view: "chat", activeProjectId: null, cwd: null, handleId: null, messages: [], state: null })`],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
@@ -412,7 +451,7 @@ const scenes = {
 	gallery: [setView("gallery")],
 	"gallery-populated": [setView("gallery")],
 	"gallery-regression": [setView("gallery"), { js: imageLibraryRegression, wait: 120 }],
-	"database-dialog": [setView("database"), { js: `(() => { const button = [...document.querySelectorAll('main button')].find(node => node.textContent.includes('新建连接')); if (!button) throw new Error('找不到新建连接'); button.click(); })()`, wait: 120 }],
+	"database-dialog": [{ js: setView("database"), wait: 150 }, { js: `(async () => { for (let i = 0; i < 60; i++) { const button = [...document.querySelectorAll('main button')].find(node => node.textContent.includes('新建连接')); if (button) { button.click(); return; } await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('找不到新建连接'); })()`, wait: 120 }],
 };
 
 if (!existsSync(join(root, "out/main/index.js"))) throw new Error("请先 npm run build");

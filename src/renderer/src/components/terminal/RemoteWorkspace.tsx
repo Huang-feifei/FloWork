@@ -5,6 +5,8 @@ import { relativeTime } from "../../lib/format";
 import { type RemoteSection, useApp } from "../../store";
 import { askConfirm } from "../ConfirmDialog";
 import { Icon, type IconName } from "../Icon";
+import { PageHeading, WorkbenchEmpty } from "../PageHeading";
+import { Button } from "../ui";
 import { Menu } from "../sidebar/Menu";
 import { RemoteHostDialog, RemoteProjectDialog } from "../sidebar/RemoteProjectDialog";
 import type { RemoteTerminalRequest } from "./TerminalPanel";
@@ -37,11 +39,10 @@ function HostCard({ host, time, busy, connecting, expanded, onConnect, onMenu }:
 			<button type="button" className="fw-remote-card-main" aria-label={`连接终端：${label}`} title={`连接终端 · ${address(host)}`}
 				disabled={busy} onClick={onConnect}>
 				<span className="fw-remote-host-icon"><Icon name={connecting ? "loader-circle" : "server"} className={`size-5 ${connecting ? "animate-spin" : ""}`} /></span>
-				<span className="min-w-0 flex-1">
-					<strong className="block truncate">{label}</strong>
-					<span className="fw-remote-address truncate" title={address(host)}>{address(host)}</span>
-					{time !== undefined && <time className="fw-remote-meta truncate" dateTime={new Date(time).toISOString()}>{relativeTime(time)}</time>}
-				</span>
+				<strong className="fw-remote-host-name truncate">{label}</strong>
+				<span className="fw-remote-address truncate" title={address(host)}>{address(host)}</span>
+				{time !== undefined && <time className="fw-remote-meta truncate" dateTime={new Date(time).toISOString()}>{relativeTime(time)}</time>}
+				<span className="fw-remote-row-action"><Icon name="square-terminal" className="size-3.5" />{connecting ? "连接中" : "连接"}</span>
 			</button>
 			<button type="button" className="fw-remote-icon-button fw-remote-card-menu" title="主机操作" aria-label={`主机操作：${label}`}
 				aria-expanded={expanded} onClick={(event) => onMenu(event.currentTarget)}>
@@ -135,6 +136,7 @@ export function RemoteWorkspace() {
 
 	const cards = (list: SshHost[], area: "all" | "recent") => (
 		<div className="fw-remote-grid">
+			<div className="fw-remote-ledger-header" aria-hidden="true"><span /><span>主机</span><span>SSH 地址</span><span>{area === "recent" ? "上次打开" : ""}</span><span>操作</span></div>
 			{list.map((host) => <HostCard key={host.id} host={host} time={area === "recent" ? recentTimes.get(host.id) : undefined}
 				busy={!!pendingHost || sshAvailable === null} connecting={pendingHost === host.id}
 				expanded={menu?.id === host.id && menu.area === area}
@@ -148,28 +150,18 @@ export function RemoteWorkspace() {
 
 	return (
 		<div className="fw-remote-workspace">
-			<aside className="fw-remote-sidebar">
-				<div className="fw-remote-sidebar-heading">
-					<span className="fw-remote-sidebar-icon"><Icon name="terminal" className="size-[18px]" /></span>
-					<span>远程工作台</span>
-				</div>
+			<div className="fw-remote-main">
+				<PageHeading icon="server" title="远程主机" detail="管理 SSH 连接与远程终端。连接配置保存在本机。"
+					actions={hosts.length > 0 ? <Button variant="primary" onClick={() => setDialog({ type: "edit", host: null })}><Icon name="plus" className="size-4" />新建主机</Button> : undefined} />
 				<nav aria-label="远程工作台导航" className="fw-remote-nav">
 					{NAV.map((item) => <button key={item.id} type="button" aria-current={section === item.id ? "page" : undefined} onClick={() => changeSection(item.id)}>
 						<Icon name={item.icon} className="size-4" />{item.label}
 						{item.id === "hosts" && <span className="fw-remote-count">{hosts.length}</span>}
 					</button>)}
 				</nav>
-				<div className="fw-remote-sidebar-note"><Icon name="lock" className="size-3.5" />连接配置保存在本机</div>
-			</aside>
-
-			<div className="fw-remote-main">
-				<header className="fw-remote-header">
-					<div className="fw-remote-kicker">远程工作台 <span> / </span> SSH</div>
-					<h1>{section === "hosts" ? "远程主机" : section === "recent" ? "最近连接" : "远程终端"}</h1>
-				</header>
 				{section !== "terminal" ? (
 					<>
-						<div className="fw-remote-toolbar">
+						{hosts.length > 0 && <div className="fw-remote-toolbar">
 							<form className="fw-remote-searchbar" onSubmit={(event) => {
 								event.preventDefault();
 								if (quickHost && !pendingHost && sshAvailable !== null) void connect(quickHost, "terminal");
@@ -183,44 +175,47 @@ export function RemoteWorkspace() {
 								<button type="submit" className="fw-remote-button" disabled={!quickHost || !!pendingHost || sshAvailable === null}
 									title={quickHost ? `连接 ${quickHost.name || address(quickHost)}` : "搜索到唯一主机后，可在这里直接连接"}>连接</button>
 							</form>
-							<button type="button" className="fw-remote-button fw-remote-primary" onClick={() => setDialog({ type: "edit", host: null })}>
-								<Icon name="plus" className="size-4" />新建主机
-							</button>
-							<button type="button" className="fw-remote-button" onClick={() => changeSection("terminal")}><Icon name="square-terminal" className="size-4" />终端</button>
-						</div>
+						</div>}
 						<div className="fw-remote-content" onScroll={() => menu && setMenu(null)}>
 							{sshAvailable === null && <p role="status" className="fw-remote-warning"><Icon name="shield-alert" className="size-4" />未找到 OpenSSH 客户端。安装后重启 FloWork，即可连接远程主机。</p>}
-							{section === "hosts" && !activeGroup && !queryTerms.length && recent.length > 0 && (
-								<section className="fw-remote-group" aria-label="最近连接">
-									<div className="fw-remote-group-title"><h2><Icon name="refresh" className="size-3.5" />最近连接</h2><button type="button" className="fw-remote-link" onClick={() => changeSection("recent")}>查看记录 <Icon name="chevron-right" className="size-3.5" /></button></div>
-									{cards(recent.slice(0, 3), "recent")}
-								</section>
-							)}
-							{section === "hosts" && !activeGroup && !queryTerms.length && remoteGroups.length > 0 && (
-								<section className="fw-remote-group" aria-label="项目分组">
-									<div className="fw-remote-group-title"><h2>项目分组</h2><span>{remoteGroups.length} 个分组</span></div>
-									<div className="fw-remote-grid">
-										{remoteGroups.map((group) => <button key={group.id} type="button" className="fw-remote-card fw-remote-card-main" onClick={() => setGroupId(group.id)}>
-											<span className="fw-remote-host-icon fw-remote-folder-icon"><Icon name="folder-open" className="size-5" /></span>
-											<span className="min-w-0 flex-1"><strong className="block truncate">{group.name}</strong><span className="fw-remote-meta">{groupedHosts.get(group.id)?.size} 台主机</span></span>
-											<Icon name="chevron-right" className="mr-1 size-3.5" />
-										</button>)}
-									</div>
-								</section>
-							)}
-							<section className="fw-remote-group" aria-label={activeGroup ? `分组：${activeGroup.name}` : queryTerms.length ? "搜索结果" : section === "recent" ? "连接记录" : "全部主机"}>
-								<div className="fw-remote-group-title">
-									<h2>{activeGroup?.name ?? (queryTerms.length ? "搜索结果" : section === "recent" ? "连接记录" : "全部主机")}</h2>
-									{activeGroup ? <button type="button" className="fw-remote-link" onClick={() => setGroupId(null)}>返回全部主机 <Icon name="x" className="size-3.5" /></button> : <span>{shown.length} 台主机</span>}
+							<div className="fw-remote-directory" data-groups={section === "hosts" && remoteGroups.length > 0}>
+								<div className="fw-remote-list">
+									<section className="fw-remote-group" aria-label={activeGroup ? `分组：${activeGroup.name}` : queryTerms.length ? "搜索结果" : section === "recent" ? "连接记录" : "全部主机"}>
+										<div className="fw-remote-group-title">
+											<h2>{activeGroup?.name ?? (queryTerms.length ? "搜索结果" : section === "recent" ? "连接记录" : "全部主机")}</h2>
+											{activeGroup ? <button type="button" className="fw-remote-link" onClick={() => setGroupId(null)}>返回全部主机 <Icon name="x" className="size-3.5" /></button> : <span>{shown.length} 台主机</span>}
+										</div>
+										{shown.length ? cards(shown, section === "recent" ? "recent" : "all") : !hosts.length && section === "hosts" ? (
+											<WorkbenchEmpty icon="server" title="还没有远程主机" detail="保存第一台服务器的 SSH 配置，就能在这里打开终端。"
+												actions={<Button variant="primary" onClick={() => setDialog({ type: "edit", host: null })}><Icon name="plus" className="size-4" />添加第一台主机</Button>} />
+										) : (
+											<div className="fw-remote-empty">
+												<Icon name={queryTerms.length ? "search" : "refresh"} className="size-6" />
+												<h3>{queryTerms.length ? "没有找到匹配的主机" : "暂无连接记录"}</h3>
+												<p>{queryTerms.length ? "试试其他名称、地址或用户名。" : "打开远程终端或远程项目后，主机会显示在这里。"}</p>
+											</div>
+										)}
+									</section>
+									{section === "hosts" && !activeGroup && !queryTerms.length && recent.length > 0 && (
+										<section className="fw-remote-group" aria-label="最近连接">
+											<div className="fw-remote-group-title"><h2><Icon name="refresh" className="size-3.5" />最近连接</h2><button type="button" className="fw-remote-link" onClick={() => changeSection("recent")}>查看记录 <Icon name="chevron-right" className="size-3.5" /></button></div>
+											{cards(recent.slice(0, 3), "recent")}
+										</section>
+									)}
 								</div>
-								{shown.length > 0 ? cards(shown, section === "recent" ? "recent" : "all") : (
-									<div className="fw-remote-empty">
-										<Icon name={queryTerms.length ? "search" : section === "recent" ? "refresh" : "server"} className="size-6" />
-										<h3>{queryTerms.length ? "没有找到匹配的主机" : section === "recent" ? "暂无连接记录" : "还没有远程主机"}</h3>
-										<p>{queryTerms.length ? "试试其他名称、地址或用户名。" : section === "recent" ? "打开远程终端或远程项目后，主机会显示在这里。" : "保存一台服务器的 SSH 配置，即可从这里连接。"}</p>
-									</div>
+								{section === "hosts" && remoteGroups.length > 0 && (
+									<section className="fw-remote-groups-pane" aria-label="项目分组">
+										<div className="fw-remote-group-title"><h2>项目分组</h2><span>{remoteGroups.length} 个分组</span></div>
+										<div className="fw-remote-groups">
+											{remoteGroups.map((group) => <button key={group.id} type="button" className="fw-remote-card fw-side-row" aria-pressed={group.id === activeGroup?.id} onClick={() => { setMenu(null); setGroupId((selected) => selected === group.id ? null : group.id); }}>
+												<Icon name="folder-open" className="size-4" />
+												<span className="min-w-0 flex-1"><strong className="block truncate">{group.name}</strong><span className="fw-remote-meta">{groupedHosts.get(group.id)?.size} 台主机</span></span>
+												<Icon name="chevron-right" className="size-3.5" />
+											</button>)}
+										</div>
+									</section>
 								)}
-							</section>
+							</div>
 						</div>
 					</>
 				) : (

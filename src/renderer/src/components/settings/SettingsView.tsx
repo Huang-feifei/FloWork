@@ -1,12 +1,14 @@
 /**
- * 设置页：左侧分组导航 + 右侧内容。顶部一行显示配置目录与「打开配置文件」。
- * 分组导航使用中性色选中态，内容区与工具栏分开。
+ * 设置页：顶部为分区索引，下方为独立配置工作面。
  *
  * 导航按「模型接入 / 能力 / 本机与系统」分三组：自定义端点是模型接入的主入口，
  * pi 内置供应商折叠在自定义端点页里（多数用户只接自己的中转，不需要那 17 个内置项）。
  */
+import { useState } from "react";
 import { type SettingsTab, useApp } from "../../store";
 import { Icon, type IconName } from "../Icon";
+import { PageHeading } from "../PageHeading";
+import { Button, Input } from "../ui";
 import { AppearanceTab } from "./AppearanceTab";
 import { CustomProvidersTab } from "./CustomProvidersTab";
 import { PreferencesTab } from "./PreferencesTab";
@@ -54,76 +56,49 @@ const ALL_TABS = GROUPS.flatMap((g) => g.tabs);
 export function SettingsView() {
 	const tab = useApp((s) => s.settingsTab);
 	const info = useApp((s) => s.info);
-	const hasProject = useApp((s) => s.activeProjectId !== null);
+	const [query, setQuery] = useState("");
 	const { setView } = useApp.getState();
 	const current = ALL_TABS.find((t) => t.id === tab) ?? ALL_TABS[0];
 
+	const search = query.trim().toLocaleLowerCase();
+	const visibleGroups = GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((item) => `${group.title} ${item.label} ${item.desc}`.toLocaleLowerCase().includes(search)) })).filter((group) => group.tabs.length);
+
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="fw-page-heading">
-				<div className="min-w-0 flex-1">
-					<h1 className="fw-page-title">设置</h1>
-					{info?.agentDir && <p className="mt-1 truncate text-[12px] text-muted" title={info.agentDir}>{info.agentDir}</p>}
-				</div>
-				<button
-					type="button"
-					onClick={() => setView("settings", "raw")}
-					className="fw-workbench-button"
-				>
-					<Icon name="file-json" className="size-3.5" />
-					打开配置文件
-				</button>
-			</div>
-
-			<div className="flex min-h-0 flex-1">
-				<nav aria-label="设置分类" className="w-[clamp(180px,17vw,230px)] shrink-0 space-y-6 overflow-y-auto border-r border-border bg-sidebar px-3 py-6 sm:px-4">
-					{GROUPS.map((group) => (
-						<div key={group.title}>
-							<div className="mb-2 px-3 text-[12px] text-muted">{group.title}</div>
-							<div className="space-y-0.5">
-								{group.tabs.map((t) => (
-									<button
-										type="button"
-										key={t.id}
-										onClick={() => setView("settings", t.id)}
-										aria-current={t.id === tab ? "page" : undefined}
-										className={`flex h-9 w-full items-center gap-2.5 rounded-md px-3 text-left text-[13px] ${
-											t.id === tab ? "bg-panel-2 font-semibold text-fg" : "text-muted hover:bg-panel-2 hover:text-fg"
-										}`}
-									>
-										<Icon name={t.icon} className="size-4 shrink-0" />
-										<span className="truncate">{t.label}</span>
-									</button>
-								))}
-							</div>
+			<PageHeading title="设置" icon="settings" detail="配置模型、工具与本机工作环境。"
+				actions={<Button size="sm" onClick={() => setView("settings", "raw")}><Icon name="file-json" className="size-3.5" />打开配置文件</Button>} />
+			<nav aria-label="设置分类" className="fw-settings-index">
+				<div className="fw-settings-groups">
+					{visibleGroups.map((group) => <div key={group.title} className="fw-settings-group">
+						<h2>{group.title}</h2>
+						<div className="fw-settings-links">
+							{group.tabs.map((item) => <button key={item.id} type="button" aria-current={item.id === tab ? "page" : undefined}
+								className="fw-side-row" onClick={() => setView("settings", item.id)}>
+								<Icon name={item.icon} className="size-3.5" /><span>{item.label}</span>
+							</button>)}
 						</div>
-					))}
-					<div className="border-t border-border pt-3">
-						<button
-							type="button"
-							onClick={() => setView(hasProject ? "chat" : "welcome")}
-							className="flex items-center gap-1.5 px-2.5 text-[12.5px] text-muted hover:text-fg"
-						>
-							<Icon name="arrow-left" className="size-3.5" />
-							返回工作台
-						</button>
-					</div>
-				</nav>
-
-				<div className="min-w-0 flex-1 overflow-y-auto bg-bg px-5 py-7 sm:px-9">
-					<div className="mx-auto max-w-[820px]">
-						<h2 className="text-[22px] font-semibold tracking-tight">{current?.label}</h2>
-						<p className="mt-2 mb-6 text-[13.5px] leading-relaxed text-muted">{current?.desc}</p>
-						{tab === "custom" && <CustomProvidersTab />}
-						{tab === "resources" && <ResourcesTab />}
-						{tab === "mcp" && <McpTab />}
-						{tab === "subagent" && <SubagentTab />}
-						{tab === "preferences" && <PreferencesTab />}
-						{tab === "appearance" && <AppearanceTab />}
-						{tab === "raw" && <RawConfigTab />}
-						{tab === "kernel" && <KernelTab />}
-					</div>
+					</div>)}
+					{!visibleGroups.length && <p className="self-center text-sm text-muted">没有匹配的设置。</p>}
 				</div>
+				<div className="relative w-40 shrink-0 self-center">
+					<Icon name="search" className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted" />
+					<Input aria-label="查找设置" placeholder="查找设置" type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="h-8 pl-8! text-xs!" />
+				</div>
+			</nav>
+			<div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-bg px-[var(--fw-page-pad)] py-5">
+				<article className="fw-settings-sheet">
+					<h2 className="text-[22px] font-semibold tracking-tight">{current?.label}</h2>
+					<p className="mt-1.5 mb-6 text-[13px] leading-relaxed text-muted">{current?.desc}</p>
+					{tab === "custom" && <CustomProvidersTab />}
+					{tab === "resources" && <ResourcesTab />}
+					{tab === "mcp" && <McpTab />}
+					{tab === "subagent" && <SubagentTab />}
+					{tab === "preferences" && <PreferencesTab />}
+					{tab === "appearance" && <AppearanceTab />}
+					{tab === "raw" && <RawConfigTab />}
+					{tab === "kernel" && <KernelTab />}
+					{info?.agentDir && <p className="mt-7 truncate border-t border-border pt-3 text-[11px] text-muted" title={info.agentDir}>配置目录 <span className="font-mono">{info.agentDir}</span></p>}
+				</article>
 			</div>
 		</div>
 	);

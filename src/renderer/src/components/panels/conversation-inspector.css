@@ -1,0 +1,27 @@
+/* 工具检视器和上方任务记录分层，控制项不抢正文。 */
+.fw-inspector.fw-conversation-inspector { background: var(--color-sidebar); }
+
+.fw-conversation-inspector .fw-inspector-header {
+	display: flex;
+	flex: none;
+	align-items: center;
+	gap: 8px;
+	min-height: 54px;
+	padding: 5px 11px;
+	border-bottom: 1px solid var(--color-border);
+	background: var(--color-sidebar);
+}
+
+.fw-conversation-inspector .fw-inspector-kicker {
+	margin-inline-start: 5px;
+	color: var(--color-muted);
+	font-size: 10.5px;
+	font-weight: 560;
+	line-height: 15px;
+	letter-spacing: .025em;
+}
+
+.fw-conversation-inspector :is(.fw-inspector-title, .fw-inspector-trigger) { height: 30px; padding-inline: 5px; }
+.fw-conversation-inspector .fw-inspector-trigger { border-radius: 6px; }
+.fw-conversation-inspector .fw-inspector-menu { inset-block-start: 55px; border-radius: 8px; max-height: calc(100% - 63px); }
+.fw-conversation-inspector .fw-inspector-dismiss { margin-bottom: 1px; }

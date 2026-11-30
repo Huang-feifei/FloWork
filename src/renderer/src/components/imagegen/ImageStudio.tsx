@@ -163,14 +163,91 @@ export function ImageStudio({ active }: { active: boolean }) {
 
 	return (
 		<div className="fw-image-studio flex min-h-0 flex-1 flex-col">
-			<PageHeading title="图片生成" detail="从提示词开始，生成的图片会保存在本机。" actions={
+			<PageHeading title="图片生成" icon="sparkles" detail="填写生成参数，结果自动保存到本机图片库。" actions={
 				<Button size="sm" onClick={() => setView("gallery")}><Icon name="image" className="size-4" />打开图片库</Button>
 			} />
 			<div className="fw-studio-layout">
+				<form className="fw-studio-form" onSubmit={(event) => { event.preventDefault(); void run(); }}>
+					<header className="fw-studio-inspector-heading">
+						<Icon name="settings" className="size-4 text-muted" />
+						<h2>生成参数</h2>
+					</header>
+					<div className="fw-studio-fields-scroll">
+						<fieldset disabled={busy} className="fw-studio-fields">
+							<section className="fw-studio-settings-group">
+								<label className="fw-studio-field-label" htmlFor="fw-image-prompt">提示词</label>
+								<textarea ref={promptRef} id="fw-image-prompt" className="fw-studio-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：雨后街角的书店，暖光透过玻璃窗，电影感横幅构图…" />
+								<div className="fw-studio-reference">
+									{reference ? <img src={`data:${reference.image.mimeType};base64,${reference.image.data}`} alt="参考图预览" /> : <Icon name="image" className="size-4 text-muted" />}
+									<div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium" title={reference?.fileName}>{reference?.fileName ?? "参考图（可选）"}</p><p className="mt-0.5 text-[11.5px] text-muted">{reference && !canReference ? "当前模型不支持参考图，本次不发送。" : model && !canReference ? "当前模型不支持参考图" : "PNG、JPG 或 WebP，最大 12 MB"}</p></div>
+									{reference && <Button size="sm" variant="ghost" disabled={reading} onClick={() => { setReference(undefined); setReferenceError(""); }}>移除</Button>}
+									<Button size="sm" disabled={!canReference || reading} aria-label="添加参考图" onClick={() => fileRef.current?.click()}>{reading ? "读取中…" : reference ? "更换" : "添加"}</Button>
+								</div>
+								{referenceError && <p role="alert" className="text-[12px] text-err">{referenceError}</p>}
+								<input ref={fileRef} type="file" accept={REFERENCE_TYPES.join(",")} className="hidden" onChange={(event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (file && canReference && !busy) void pickReference(file);
+								}} />
+							</section>
+							<section className="fw-studio-settings-group">
+								<h3 className="fw-studio-field-label">图片模型</h3>
+								{imageModels.length > 1 ? (
+									<Select aria-label="图片模型" value={model?.key ?? ""} onChange={(event) => setModelKey(event.target.value)}>
+										{imageModels.map((item) => <option key={item.key} value={item.key}>{item.name || item.id} · {item.provider}</option>)}
+									</Select>
+								) : model ? <div className="fw-studio-static"><strong className="min-w-0 break-words">{model.name || model.id}</strong><span className="shrink-0 text-muted">{model.provider}</span></div> :
+									<p className="text-[12px] text-muted">{loading ? "正在读取…" : loadError ? "未能读取配置，请重试。" : "还没有可用的图片模型。"}</p>}
+								<div className="flex flex-wrap items-center gap-2 text-[12px]">
+									<button type="button" className="text-primary-strong hover:underline" onClick={() => setView("settings", "custom")}>{model ? "管理图片模型" : "配置图片模型"}</button>
+									{loadError && <button type="button" title={loadError} className="text-err hover:underline" onClick={() => void reload()}>重新读取</button>}
+								</div>
+							</section>
+							{model && (
+								<section className="fw-studio-settings-group">
+									<h3 className="fw-studio-field-label">输出设置</h3>
+									<div className="flex min-w-0 items-center gap-2">
+										<label htmlFor="fw-image-size" className="shrink-0 text-[12px] text-muted">尺寸</label>
+										<Input id="fw-image-size" maxLength={64} value={sizeTextInput} placeholder="服务商默认" aria-invalid={sizeInvalid || undefined} aria-describedby="fw-image-size-hint" onChange={(event) => setSize(event.target.value)} className="min-w-0 flex-1" />
+										{sizeTextInput && <Button size="sm" variant="ghost" onClick={() => setSize("")}>用默认</Button>}
+									</div>
+									<p id="fw-image-size-hint" className={`text-[11.5px] ${sizeInvalid ? "text-err" : "text-muted"}`}>
+										{sizeInvalid ? "请输入有效宽高，例如 1920 × 1080，或留空。" : "可填自定义宽高，留空用服务商默认。实际支持以服务商为准。"}
+									</p>
+									{sizes.length > 1 && (
+										<div role="group" aria-label="输出尺寸" className="fw-studio-sizes">
+											{sizes.map((value) => {
+												const dimensions = /^(\d{1,5})x(\d{1,5})$/i.exec(value);
+												const ratio = dimensions && Number(dimensions[2]) ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
+												return <button key={value} type="button" data-image-size={value} aria-pressed={size === normalizeImageSize(value, sizes)} className="fw-studio-size" onClick={() => setSize(value)}>
+													<span className="fw-studio-size-mark" style={{ width: ratio >= 1 ? 20 : Math.max(8, 20 * ratio), height: ratio <= 1 ? 20 : Math.max(8, 20 / ratio) }} aria-hidden="true" />{sizeText(value)}
+												</button>;
+											})}
+										</div>
+									)}
+									<div className="fw-studio-option-row"><span>数量</span><div className="fw-seg" role="group" aria-label="生成数量">{COUNTS.map((value) => <button key={value} type="button" aria-pressed={count === value} className={`fw-seg-item ${count === value ? "fw-seg-item-active" : ""}`} onClick={() => setCount(value)}>{value} 张</button>)}</div></div>
+									<div className="fw-studio-option-row"><span>质量</span>{effectiveReference ? <span className="text-[12px] text-muted">参考图模式使用默认质量</span> : <div className="fw-seg" role="group" aria-label="输出质量">{(["standard", "hd"] as const).map((value) => <button key={value} type="button" aria-pressed={quality === value} className={`fw-seg-item ${quality === value ? "fw-seg-item-active" : ""}`} onClick={() => setQuality(value)}>{value === "hd" ? "高清" : "标准"}</button>)}</div>}</div>
+								</section>
+							)}
+						</fieldset>
+					</div>
+					<footer className="fw-studio-submit">
+						<p className="text-[12px] text-muted">{!model ? "配置图片模型后可生成" : !prompt.trim() ? "填写提示词后可生成" : model.price == null ? "此模型未设置参考价格" : `预估 ¥${(model.price * count).toFixed(2)} · ${count} 张`}</p>
+						<Button type="submit" variant="primary" disabled={!canGenerate} className="w-full"><Icon name={busy ? "refresh" : "sparkles"} className={`size-4 ${busy ? "animate-spin" : ""}`} />{busy ? "生成中…" : `生成 ${count} 张`}</Button>
+					</footer>
+				</form>
 				<section className="fw-studio-output" aria-label="生成结果">
 					<header className="fw-studio-output-header">
-						<h2 className="text-base font-semibold">画布</h2>
-						{selected && <span className="min-w-0 truncate text-[12px] text-muted" title={selected.model}>{sizeText(selected.size)} · {selected.model}</span>}
+						<div className="fw-studio-canvas-title">
+							<Icon name="image" className="size-4 text-muted" />
+							<h2>画布</h2>
+							{selected && <span className="fw-studio-dimensions">{sizeText(selected.size)}</span>}
+						</div>
+						{selected && <div className="fw-studio-result-actions" aria-label="图片操作" role="group">
+							<Button size="sm" disabled={!hasProject || attaching} title={hasProject ? undefined : "请先打开一个项目会话"} onClick={() => void bringToChat(selected)}>插入会话</Button>
+							<Button size="sm" onClick={() => void download(selected)}>下载</Button>
+							<Button size="sm" variant="ghost" disabled={busy} className="hover:text-err" onClick={() => void remove(selected)}>删除</Button>
+						</div>}
 					</header>
 					<div className="fw-studio-stage" data-image-stage data-state={stage} aria-busy={busy}>
 						{selected ? (
@@ -200,10 +277,8 @@ export function ImageStudio({ active }: { active: boolean }) {
 					</div>
 					{selected && (
 						<div className="fw-studio-resultbar">
-							<p className="min-w-0 flex-1 truncate text-[12px] text-muted" title={selected.prompt}>{selected.prompt}</p>
-							<Button size="sm" disabled={!hasProject || attaching} title={hasProject ? undefined : "请先打开一个项目会话"} onClick={() => void bringToChat(selected)}>插入会话</Button>
-							<Button size="sm" onClick={() => void download(selected)}>下载</Button>
-							<Button size="sm" variant="ghost" disabled={busy} className="hover:text-err" onClick={() => void remove(selected)}>删除</Button>
+							<p className="min-w-0 flex-1 truncate" title={selected.prompt}>{selected.prompt}</p>
+							<span className="fw-studio-result-model truncate" title={selected.model}>{selected.model}</span>
 						</div>
 					)}
 					{(batch.length > 1 || history.length > 0) && (
@@ -213,69 +288,6 @@ export function ImageStudio({ active }: { active: boolean }) {
 						</div>
 					)}
 				</section>
-				<form className="fw-studio-form" onSubmit={(event) => { event.preventDefault(); void run(); }}>
-					<fieldset disabled={busy} className="fw-studio-fields">
-						<section className="fw-studio-settings-group">
-							<label className="fw-studio-field-label" htmlFor="fw-image-prompt">提示词</label>
-							<textarea ref={promptRef} id="fw-image-prompt" className="fw-studio-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：雨后街角的书店，暖光透过玻璃窗，电影感横幅构图…" />
-							<div className="fw-studio-reference">
-								{reference && <img src={`data:${reference.image.mimeType};base64,${reference.image.data}`} alt="参考图预览" />}
-								<div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium" title={reference?.fileName}>{reference?.fileName ?? "参考图（可选）"}</p><p className="mt-0.5 text-[11.5px] text-muted">{reference && !canReference ? "当前模型不支持参考图，本次不发送。" : model && !canReference ? "当前模型不支持参考图" : "PNG、JPG 或 WebP，最大 12 MB"}</p></div>
-								{reference && <Button size="sm" variant="ghost" disabled={reading} onClick={() => { setReference(undefined); setReferenceError(""); }}>移除</Button>}
-								<Button size="sm" disabled={!canReference || reading} aria-label="添加参考图" onClick={() => fileRef.current?.click()}>{reading ? "读取中…" : reference ? "更换" : "添加"}</Button>
-							</div>
-							{referenceError && <p role="alert" className="text-[12px] text-err">{referenceError}</p>}
-							<input ref={fileRef} type="file" accept={REFERENCE_TYPES.join(",")} className="hidden" onChange={(event) => {
-								const file = event.target.files?.[0];
-								event.target.value = "";
-								if (file && canReference && !busy) void pickReference(file);
-							}} />
-						</section>
-						<section className="fw-studio-settings-group">
-							<h2 className="fw-studio-field-label">图片模型</h2>
-							{imageModels.length > 1 ? (
-								<Select aria-label="图片模型" value={model?.key ?? ""} onChange={(event) => setModelKey(event.target.value)}>
-									{imageModels.map((item) => <option key={item.key} value={item.key}>{item.name || item.id} · {item.provider}</option>)}
-								</Select>
-							) : model ? <div className="fw-studio-static"><strong className="min-w-0 break-words">{model.name || model.id}</strong><span className="shrink-0 text-muted">{model.provider}</span></div> :
-								<p className="text-[12px] text-muted">{loading ? "正在读取…" : loadError ? "未能读取配置，请重试。" : "还没有可用的图片模型。"}</p>}
-							<div className="flex flex-wrap items-center gap-2 text-[12px]">
-								<button type="button" className="text-primary-strong hover:underline" onClick={() => setView("settings", "custom")}>{model ? "管理图片模型" : "配置图片模型"}</button>
-								{loadError && <button type="button" title={loadError} className="text-err hover:underline" onClick={() => void reload()}>重新读取</button>}
-							</div>
-						</section>
-						{model && (
-							<section className="fw-studio-settings-group">
-								<h2 className="fw-studio-field-label">输出设置</h2>
-								<div className="flex min-w-0 items-center gap-2">
-									<label htmlFor="fw-image-size" className="shrink-0 text-[12px] text-muted">尺寸</label>
-									<Input id="fw-image-size" maxLength={64} value={sizeTextInput} placeholder="服务商默认" aria-invalid={sizeInvalid || undefined} aria-describedby="fw-image-size-hint" onChange={(event) => setSize(event.target.value)} className="min-w-0 flex-1" />
-									{sizeTextInput && <Button size="sm" variant="ghost" onClick={() => setSize("")}>用默认</Button>}
-								</div>
-								<p id="fw-image-size-hint" className={`text-[11.5px] ${sizeInvalid ? "text-err" : "text-muted"}`}>
-									{sizeInvalid ? "请输入有效宽高，例如 1920 × 1080，或留空。" : "可填自定义宽高，留空用服务商默认。实际支持以服务商为准。"}
-								</p>
-								{sizes.length > 1 && (
-									<div role="group" aria-label="输出尺寸" className="fw-studio-sizes">
-										{sizes.map((value) => {
-											const dimensions = /^(\d{1,5})x(\d{1,5})$/i.exec(value);
-											const ratio = dimensions && Number(dimensions[2]) ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
-											return <button key={value} type="button" data-image-size={value} aria-pressed={size === normalizeImageSize(value, sizes)} className="fw-studio-size" onClick={() => setSize(value)}>
-												<span className="fw-studio-size-mark" style={{ width: ratio >= 1 ? 20 : Math.max(8, 20 * ratio), height: ratio <= 1 ? 20 : Math.max(8, 20 / ratio) }} aria-hidden="true" />{sizeText(value)}
-											</button>;
-										})}
-									</div>
-								)}
-								<div className="fw-studio-option-row"><span>数量</span><div className="fw-seg" role="group" aria-label="生成数量">{COUNTS.map((value) => <button key={value} type="button" aria-pressed={count === value} className={`fw-seg-item ${count === value ? "fw-seg-item-active" : ""}`} onClick={() => setCount(value)}>{value} 张</button>)}</div></div>
-								<div className="fw-studio-option-row"><span>质量</span>{effectiveReference ? <span className="text-[12px] text-muted">参考图模式使用默认质量</span> : <div className="fw-seg" role="group" aria-label="输出质量">{(["standard", "hd"] as const).map((value) => <button key={value} type="button" aria-pressed={quality === value} className={`fw-seg-item ${quality === value ? "fw-seg-item-active" : ""}`} onClick={() => setQuality(value)}>{value === "hd" ? "高清" : "标准"}</button>)}</div>}</div>
-							</section>
-						)}
-					</fieldset>
-					<footer className="fw-studio-submit">
-						<p className="text-[12px] text-muted">{!model ? "配置图片模型后可生成" : !prompt.trim() ? "填写提示词后可生成" : model.price == null ? "此模型未设置参考价格" : `预估 ¥${(model.price * count).toFixed(2)} · ${count} 张`}</p>
-						<Button type="submit" variant="primary" disabled={!canGenerate} className="w-full"><Icon name={busy ? "refresh" : "sparkles"} className={`size-4 ${busy ? "animate-spin" : ""}`} />{busy ? "生成中…" : `生成 ${count} 张`}</Button>
-					</footer>
-				</form>
 			</div>
 		</div>
 	);

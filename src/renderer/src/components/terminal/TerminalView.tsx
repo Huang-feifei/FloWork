@@ -21,6 +21,7 @@ import { TrustBanner } from "./TrustBanner";
 import { FilePreview } from "../panels/FilePreview";
 import { RightPanel, useChangedCount } from "../panels/RightPanel";
 import { displayUserText } from "@shared/skill-text";
+import "./conversation-workbench.css";
 
 function SessionHeader() {
 	const rightPanel = useApp((s) => s.rightPanel);
@@ -31,17 +32,17 @@ function SessionHeader() {
 			<div className="min-w-0 flex-1">
 				<SessionHeading />
 			</div>
-			<div className="flex shrink-0 items-center gap-2">
+			<div className="fw-session-actions flex shrink-0 items-center gap-2">
 				{changedCount > 0 && (
 					<button type="button" aria-label={`查看本会话的文件改动（${changedCount} 个文件）`} title={`查看本会话的文件改动（${changedCount} 个文件）`} onClick={() => setView("review")} className="fw-workbench-button fw-review-link">
 						<Icon name="git-compare" className="size-4" />
 						<span className="fw-review-word">文件改动</span>
-						<span className="rounded-sm bg-panel-2 px-1 text-[11px] tabular-nums text-muted">{changedCount}</span>
+						<span className="fw-session-change-count">{changedCount}</span>
 					</button>
 				)}
-				<button type="button" aria-expanded={!!rightPanel} aria-controls={rightPanel ? "conversation-tools" : undefined} onClick={toggleRightPanel} className="fw-workbench-button fw-session-tools">
+				<button type="button" aria-label="工具面板" aria-expanded={!!rightPanel} aria-controls={rightPanel ? "conversation-tools" : undefined} onClick={toggleRightPanel} className="fw-workbench-button fw-session-tools">
 					<Icon name="panel-right" className="size-4" />
-					工具面板
+					<span className="fw-session-tools-label">工具面板</span>
 				</button>
 			</div>
 		</header>
@@ -57,13 +58,25 @@ function SessionHeading() {
 	const project = useApp((s) => s.projects.projects.find((item) => item.id === s.activeProjectId));
 	const waiting = useApp((s) => waitingCount(s));
 	const running = useApp((s) => s.isRunning);
+	const connecting = useApp((s) => s.connecting);
+	const title = name || firstPrompt || "新会话";
+	const status = waiting > 0 ? "waiting" : running ? "running" : connecting ? "connecting" : null;
 	return (
-		<div className="min-w-0 space-y-1">
-			<h1 className="fw-page-title truncate" title={name || firstPrompt || "新会话"}>{name || firstPrompt || "新会话"}</h1>
-			<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-muted">
-				{project && <span>{projectName(project)} · 项目会话</span>}
+		<div className="min-w-0">
+			<div className="fw-session-context">
+				{project && <>
+					<Icon name={project.hostId ? "server" : "folder"} className="size-3.5" />
+					<span className="fw-session-project truncate" title={project.path}>{projectName(project)}</span>
+					<Icon name="chevron-right" className="size-3" />
+				</>}
+				<span className="shrink-0">{project?.hostId ? "运维会话" : "项目会话"}</span>
+			</div>
+			<div className="fw-session-title-line">
+				<h1 className="fw-page-title min-w-0 truncate" title={title}>{title}</h1>
 				<OpsBadge />
-				{waiting > 0 ? <span className="text-warn">等待确认</span> : running && <span className="text-primary-strong">运行中</span>}
+				{status && <span className="fw-session-state" data-state={status} role="status">
+					<span aria-hidden="true" />{status === "waiting" ? "等待确认" : status === "running" ? "运行中" : "启动中"}
+				</span>}
 			</div>
 		</div>
 	);
@@ -82,12 +95,12 @@ function OpsBadge() {
 	return (
 		<span
 			title={title}
-			className="flex min-w-0 shrink items-center gap-1.5 rounded-full bg-primary-soft px-2.5 py-1 font-mono text-[11px] text-primary"
+			className="fw-session-host flex min-w-0 shrink items-center gap-1.5 rounded-md bg-panel-2 px-2 py-0.5 font-mono text-[11px] text-muted"
 		>
 			<Icon name="server" className="size-3 shrink-0" />
 			<span className="truncate">{ops.label}</span>
-			{facts.os && <span className="truncate text-primary/70">· {facts.os}</span>}
-			{!ops.profile && !ops.profileError && <span className="text-primary/70">· 探测中…</span>}
+			{facts.os && <span className="truncate text-muted">· {facts.os}</span>}
+			{!ops.profile && !ops.profileError && <span className="shrink-0 text-muted">· 探测中…</span>}
 			{ops.profileError && <span className="text-warn">· 探测失败</span>}
 		</span>
 	);
@@ -100,10 +113,9 @@ function OpsWelcome() {
 	if (!ops) return null;
 	const facts = ops.profile?.facts ?? {};
 	return (
-		<div className="mb-2 rounded-md border border-accent/40 px-4 py-3">
-			<div>
-				<span className="text-accent">✻</span> 运维会话 · <span className="font-bold">{ops.label}</span>
-			</div>
+		<div className="fw-session-empty">
+			<div className="fw-session-empty-mark" aria-hidden="true"><Icon name="server" className="size-5" /></div>
+			<h2>运维会话 · {ops.label}</h2>
 			<div className="mt-1 text-muted">
 				AI 的命令与文件操作都在这台服务器上执行（起始目录 {ops.remoteCwd}）。
 				{facts.os ? ` ${facts.os}，包管理器 ${facts.package_manager ?? "未知"}${facts.init === "systemd" ? "，systemd" : facts.init ? `，未检测到 systemd（${facts.init}）` : ""}。` : ""}
@@ -131,12 +143,10 @@ function Welcome() {
 	const isOps = useApp((s) => !!s.state?.ops);
 	if (isOps) return <OpsWelcome />;
 	return (
-		<div className="mb-2 rounded-md border border-accent/40 px-4 py-3">
-			<div>
-				<span className="text-accent">✻</span> 欢迎使用 <span className="font-bold">FloWork</span>
-				<span className="text-muted"> · 基于 pi coding agent</span>
-			</div>
-			<div className="mt-1 text-muted">cwd: {cwd}</div>
+		<div className="fw-session-empty">
+			<div className="fw-session-empty-mark" aria-hidden="true"><Icon name="messages" className="size-5" /></div>
+			<h2>从一个任务开始</h2>
+			{cwd && <div className="fw-session-empty-path truncate" title={cwd}>{cwd}</div>}
 			<div className="mt-2 text-muted">
 				{models.length === 0 ? (
 					<>
@@ -146,7 +156,7 @@ function Welcome() {
 						</button>
 					</>
 				) : (
-					"输入任务开始。可以让它阅读代码、执行命令、修改文件。"
+					"描述你要完成的任务，或用 @ 引用一个项目文件。"
 				)}
 			</div>
 		</div>
@@ -161,11 +171,11 @@ function RunningLine() {
 	const elapsed = useElapsed(since);
 	if (!isRunning || waiting) return null;
 	return (
-		<div className="grid grid-cols-[2ch_1fr] gap-x-1 text-accent">
-			<Spinner />
-			<span>
-				运行中… <span className="text-muted">（{elapsed}s · esc 中断）</span>
-			</span>
+		<div className="fw-session-running">
+			<span aria-hidden="true" className="fw-session-running-mark"><Spinner /></span>
+			<span>正在执行</span>
+			<time className="font-mono tabular-nums text-muted" dateTime={`PT${elapsed}S`}>{elapsed}s</time>
+			<span className="fw-session-running-shortcut"><kbd>Esc</kbd> 中断</span>
 		</div>
 	);
 }
@@ -452,9 +462,10 @@ function PromptInput() {
 					))}
 				</div>
 			)}
-			<div className={`px-4 pb-1 ${images.length > 0 ? "pt-2" : "pt-4"}`}>
+			<div className={`px-4 pb-1 ${images.length > 0 ? "pt-2" : "pt-3"}`}>
 				<textarea
 					aria-label="输入任务"
+					aria-description={isRunning ? "Enter 排队，Ctrl+Enter 插话，Shift+Enter 换行" : "Enter 发送，Shift+Enter 换行"}
 					ref={ref}
 					value={text}
 					rows={1}
@@ -517,8 +528,8 @@ function PromptInput() {
 							void abort();
 						}
 					}}
-					placeholder={ready ? (isRunning ? "运行中：Enter 排队，Ctrl+Enter 插话" : planning ? "描述需求，先讨论计划，确认后再执行" : "输入任务，Enter 发送，Shift+Enter 换行") : "正在启动 pi…"}
-					className="block min-h-14 w-full resize-none bg-transparent text-[14.5px] leading-relaxed outline-none placeholder:text-muted"
+					placeholder={ready ? (isRunning ? "运行中：Enter 排队，Ctrl+Enter 插话" : planning ? "描述需求，先讨论计划，确认后再执行" : "描述任务，或用 @ 引用项目文件") : "正在启动 pi…"}
+					className="block min-h-12 w-full resize-none bg-transparent text-[14.5px] leading-relaxed outline-none placeholder:text-muted"
 				/>
 			</div>
 			<ComposerToolbar
@@ -611,7 +622,8 @@ function ComposerToolbar({ canSend, onSend, canMention, onMention }: { canSend: 
 						type="button"
 						disabled={!canSend}
 						onClick={onSend}
-						title={isRunning ? "加入队列（Enter）· Ctrl+Enter 插话" : "发送（Enter）"}
+						aria-label={isRunning ? "加入队列" : "发送任务"}
+						title={isRunning ? "加入队列（Enter）· Ctrl+Enter 插话" : "发送（Enter），Shift+Enter 换行"}
 						className="fw-workbench-button fw-workbench-primary fw-composer-action !px-0"
 					>
 						<Icon name="arrow-up" />
@@ -669,12 +681,13 @@ export function TerminalView() {
 		if (el) el.scrollTop = el.scrollHeight;
 	}, [handleId, sessionFile]);
 
-	// 内容长高就跟随：覆盖流式文本、工具输出、图片加载、Markdown 重排等所有情况
+	// 内容或视口大小变化时保持跟随（包括图片加载、工具展开及输入区变高）。
 	useEffect(() => {
 		const content = contentRef.current;
 		if (!content) return;
 		const observer = new ResizeObserver(follow);
 		observer.observe(content);
+		if (scrollRef.current) observer.observe(scrollRef.current);
 		return () => observer.disconnect();
 	}, [follow]);
 
@@ -721,21 +734,20 @@ export function TerminalView() {
 	}, [isRunning, abort]);
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
+		<div className="fw-session-workbench flex min-h-0 flex-1 flex-col">
 			<SessionHeader />
 			<div className="flex min-h-0 flex-1">
 				<div className="fw-conversation relative flex min-h-0 min-w-0 flex-1 flex-col">
 					<FilePreview />
 					<div className="relative min-h-0 flex-1">
-						<div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto px-4 pt-3 pb-5 text-[14px] sm:px-8">
-							<div ref={contentRef} className="mx-auto flex max-w-[760px] flex-col gap-6">
+						<div ref={scrollRef} onScroll={onScroll} className="fw-session-scroll h-full overflow-y-auto text-[14px]">
+							<div ref={contentRef} className="fw-session-column flex flex-col gap-5">
 								{messages.length === 0 && !streaming && <Welcome />}
 								<TrustBanner />
 								<PlanBoard />
 								{connecting ? (
 									<div className="text-muted"><Spinner /> 正在启动 pi…</div>
 								) : <Transcript />}
-								<RunningLine />
 							</div>
 						</div>
 						{!atBottom && (
@@ -750,8 +762,9 @@ export function TerminalView() {
 							</button>
 						)}
 					</div>
-					<div className="fw-composer-dock shrink-0 px-4 pt-3 pb-4 sm:px-8">
-						<div className="mx-auto min-w-0 max-w-[760px]">
+					<div className="fw-composer-dock shrink-0">
+						<div className="fw-session-column min-w-0">
+							<RunningLine />
 							<ExtWidgets placement="aboveEditor" />
 							<DecisionDock />
 							<QueueList />

@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { isMac } from "../lib/desktop";
-import { canToggleRightPanel, projectName, useApp } from "../store";
+import { canToggleRightPanel, useApp } from "../store";
 import { requestAppUpdateCheck } from "./AppUpdateNotice";
 import { Icon, type IconName } from "./Icon";
 import { Menu, type MenuItem } from "./sidebar/Menu";
@@ -53,22 +53,6 @@ function LayoutToggle({ icon, label, on, controls, onClick }: { icon: IconName; 
 	);
 }
 
-const VIEW_NAME = { welcome: "开始使用", chat: "会话", review: "文件改动", settings: "设置", database: "数据库", imagegen: "图片生成", gallery: "图片库", remote: "远程主机" } as const;
-
-function Location() {
-	const view = useApp((s) => s.view);
-	const project = useApp((s) => s.projects.projects.find((item) => item.id === s.activeProjectId));
-	return (
-		<div className="flex min-w-0 items-center gap-2 text-[12px] text-muted">
-			{project && (view === "chat" || view === "review") && <>
-				<span className="max-w-[230px] truncate">{projectName(project)}</span>
-				<Icon name="chevron-right" className="size-3 shrink-0" />
-			</>}
-			<span className="shrink-0 font-medium text-fg">{VIEW_NAME[view]}</span>
-		</div>
-	);
-}
-
 export function TitleBar() {
 	const sidebarOpen = useApp((s) => s.sidebarOpen);
 	const rightPanel = useApp((s) => s.rightPanel);
@@ -78,6 +62,7 @@ export function TitleBar() {
 	const hasProject = useApp((s) => s.activeProjectId !== null);
 	const view = useApp((s) => s.view);
 	const inRemote = view === "remote";
+	const hasProjectSidebar = view === "chat";
 	const terminalLabel = inRemote ? (terminalPanel ? "返回主机列表" : "打开远程终端") : (terminalPanel ? "收起终端面板" : "打开终端面板");
 	const [open, setOpen] = useState<{ name: MenuName | "root"; x: number; y: number } | null>(null);
 
@@ -98,7 +83,7 @@ export function TitleBar() {
 				];
 			case "视图":
 				return [
-					{ label: sidebarOpen ? "隐藏项目栏" : "显示项目栏", hint: isMac ? "⌘B" : "Ctrl+B", disabled: view === "imagegen" || inRemote, onClick: () => s.toggleSidebar() },
+					{ label: sidebarOpen ? "隐藏项目栏" : "显示项目栏", hint: isMac ? "⌘B" : "Ctrl+B", disabled: !hasProjectSidebar, onClick: () => s.toggleSidebar() },
 					{ label: canToggleTools && rightPanel ? "收起工具面板" : "打开工具面板", hint: isMac ? "⌘⌥B" : "Ctrl+Alt+B", disabled: !canToggleTools, onClick: s.toggleRightPanel },
 					{ label: "数据库工作台", onClick: () => s.setView("database") },
 					{ label: "打开内置浏览器", onClick: () => s.openRightPanel("browser") },
@@ -174,7 +159,7 @@ export function TitleBar() {
 			}
 			if (key === "b") {
 				e.preventDefault();
-				if (s.view !== "imagegen" && s.view !== "remote") s.toggleSidebar();
+				if (s.view === "chat") s.toggleSidebar();
 			} else if (key === "k") {
 				e.preventDefault();
 				s.setPalette(!s.palette.open);
@@ -229,14 +214,18 @@ export function TitleBar() {
 				<span className="fw-brand-mark" aria-hidden="true">✻</span>
 				FloWork
 			</button>
-			<span className="fw-title-rule" aria-hidden="true" />
-			<Location />
-			<div className="app-drag min-w-0 flex-1 self-stretch" />
+			<div className="app-drag min-w-4 flex-1 self-stretch" />
+			<button type="button" className="app-no-drag fw-title-search" aria-label="搜索文件、会话和命令"
+				title={`搜索工作区（${isMac ? "⌘K" : "Ctrl+K"}）`} onClick={() => useApp.getState().setPalette(true)}>
+				<Icon name="search" className="size-3.5" />
+				<span className="min-w-0 flex-1 truncate">搜索文件、会话和命令</span>
+				<kbd className="fw-keycap">{isMac ? "⌘K" : "Ctrl+K"}</kbd>
+			</button>
+			<div className="app-drag min-w-4 flex-1 self-stretch" />
 
 			<div className="fw-title-tools" role="group" aria-label="窗口工具">
 				{view !== "welcome" && <LayoutToggle icon="square-terminal" label={`${terminalLabel}（Ctrl+\`）`} on={terminalPanel} controls={inRemote ? "fw-remote-terminal" : "fw-terminal-panel"} onClick={useApp.getState().toggleTerminalSurface} />}
-				{(!sidebarOpen || view === "settings" || view === "database" || view === "imagegen" || view === "welcome" || inRemote) && <LayoutToggle icon="search" label={`搜索工作区（${isMac ? "⌘K" : "Ctrl+K"}）`} onClick={() => useApp.getState().setPalette(true)} />}
-				{view !== "settings" && view !== "welcome" && view !== "database" && view !== "imagegen" && !inRemote && <LayoutToggle icon="panel-left" label={`切换左栏（${isMac ? "⌘B" : "Ctrl+B"}）`} on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />}
+				{hasProjectSidebar && <LayoutToggle icon="panel-left" label={`切换项目栏（${isMac ? "⌘B" : "Ctrl+B"}）`} on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />}
 			</div>
 
 			{/* Windows / Linux：系统风格的窗口按钮，贴右上角；macOS 用系统自带的红绿灯 */}

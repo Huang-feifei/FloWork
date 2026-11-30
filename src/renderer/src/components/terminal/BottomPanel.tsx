@@ -2,13 +2,13 @@
  * 底部面板：终端 / 输出 / pi 日志三个页签。
  *
  * 终端页签是真正的交互式 shell（见 TerminalPanel.tsx），另外两个页签只读会话状态。
- * 外观与上方工具面板共用分段控件和状态色。
+ * 用紧凑页签切换终端和两个只读视图。
  */
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 import { type BottomTab, useApp } from "../../store";
 import { Icon } from "../Icon";
-import { Segmented } from "../ui";
 import { TerminalTab } from "./TerminalPanel";
+import "./conversation-workbench.css";
 
 const TABS: Array<{ id: BottomTab; label: string }> = [
 	{ id: "terminal", label: "终端" },
@@ -20,7 +20,6 @@ const TABS: Array<{ id: BottomTab; label: string }> = [
 function OutputTab() {
 	const toolRuns = useApp((s) => s.toolRuns);
 	const messages = useApp((s) => s.messages);
-	const clearHint = useRef(false);
 
 	// 从消息中取工具调用的参数摘要，作为输出的可读标签
 	const labels = useMemo(() => {
@@ -38,7 +37,6 @@ function OutputTab() {
 	}, [messages]);
 
 	const runs = Object.entries(toolRuns).filter(([id]) => labels.has(id));
-	clearHint.current = runs.length === 0;
 
 	return (
 		<div className="term min-h-0 flex-1 overflow-y-auto px-4 py-3 text-[12.5px] leading-[1.8]">
@@ -119,31 +117,33 @@ export function BottomPanel() {
 	const running = Object.values(toolRuns).some((r) => r.status === "running");
 
 	if (!open) return null;
-	const tabs = TABS;
-	const activeTab = tab;
 
 	return (
-		<section id="fw-terminal-panel" aria-label="终端面板" className="flex h-[min(280px,38vh)] shrink-0 flex-col overflow-hidden rounded-br-[10px] border-t border-border bg-term">
-			<div className="flex h-11 shrink-0 items-center gap-3 border-b border-border bg-term-bar px-4">
-				<Segmented items={tabs.map((t) => ({ id: t.id, label: t.label }))} active={activeTab} onChange={(id) => setPanelTab(id as BottomTab)} />
+		<section id="fw-terminal-panel" aria-label="终端面板" className="fw-console-panel flex h-[min(280px,38vh)] shrink-0 flex-col overflow-hidden border-t border-border bg-term">
+			<div className="fw-console-header">
+				<Icon name="square-terminal" className="size-4 text-muted" />
+				<div className="fw-console-tabs" role="group" aria-label="终端面板视图">
+					{TABS.map((item) => <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => setPanelTab(item.id)}>{item.label}</button>)}
+				</div>
 				<div className="flex-1" />
 				<span className="flex items-center gap-2 px-1 text-[12.5px] text-muted">
-					<span className={`size-1.5 rounded-full ${running ? "bg-primary" : "bg-accent"}`} />
+					<span aria-hidden="true" className={`size-1.5 rounded-full ${running ? "bg-primary" : "bg-faint"}`} />
 					{running ? "工具执行中" : "空闲"}
 				</span>
 				<button
 					type="button"
 					title="收起（Ctrl+`）"
+					aria-label="收起终端面板"
 					onClick={() => setTerminalPanel(false)}
-					className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted hover:bg-panel-2 hover:text-fg"
+					className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
 				>
 					<Icon name="chevron-down" className="size-4" />
 				</button>
 			</div>
 
-			{activeTab === "terminal" && <TerminalTab />}
-			{activeTab === "output" && <OutputTab />}
-			{activeTab === "logs" && <LogsTab />}
+			{tab === "terminal" && <TerminalTab />}
+			{tab === "output" && <OutputTab />}
+			{tab === "logs" && <LogsTab />}
 		</section>
 	);
 }

@@ -9,6 +9,7 @@ import { ProjectFiles } from "./ProjectFiles";
 import { ServerFiles } from "./ServerFiles";
 import { ServerStatus } from "./ServerStatus";
 import { SessionFiles } from "./SessionFiles";
+import "./conversation-inspector.css";
 
 const PANEL_TABS: readonly PanelTab[] = [
 	{ id: "files", label: "项目文件", hint: "浏览、搜索与引用项目文件", icon: "files" },
@@ -67,7 +68,7 @@ export function RightPanel() {
 	const isBrowser = panel === "browser";
 
 	return (
-		<aside ref={ref} id="conversation-tools" aria-label="右侧工具面板" className="fw-inspector relative flex shrink-0 flex-col overflow-hidden border-l border-border"
+		<aside ref={ref} id="conversation-tools" aria-label="右侧工具面板" className="fw-inspector fw-conversation-inspector relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-border"
 			style={{ width: isBrowser ? (available ? width : "48%") : active === "session" ? 286 : 300 }}>
 			{isBrowser && <div role="separator" aria-label="调整浏览器宽度" aria-orientation="vertical" tabIndex={0}
 				aria-valuemin={Math.round(Math.min(360, available * 0.45))} aria-valuemax={Math.round(Math.max(0, available - 380))} aria-valuenow={width}
@@ -95,8 +96,9 @@ export function RightPanel() {
 					setRatio(next);
 					localStorage.setItem(WIDTH_KEY, String(next));
 				}} />}
-			<div className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3">
+			<div className="fw-inspector-header">
 				<div className="min-w-0 flex-1">
+					<div className="fw-inspector-kicker" aria-hidden="true">检视器</div>
 					<PanelChooser tabs={tabs} active={active} onSelect={setRightPanel} />
 				</div>
 				<button
@@ -104,7 +106,7 @@ export function RightPanel() {
 					onClick={() => setRightPanel(null)}
 					title="收起工具面板"
 					aria-label="收起工具面板"
-					className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"
+					className="fw-inspector-dismiss flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary"
 				>
 					<Icon name="x" className="size-3.5" />
 				</button>

@@ -1,43 +1,24 @@
-/**
- * 首次启动 · 欢迎：左侧是环境自检与快捷键，右侧从已有的 pi 会话中发现项目。
- * 自检项都来自真实状态：Node 版本、Git Bash、已配置的模型、项目数量。
- * 保留真实环境与发现结果，导入工作从左侧开始。
- */
 import { useEffect, useMemo, useState } from "react";
 import type { DiscoveredProject, ModelEntry, ShellInfo } from "@shared/protocol";
 import { api } from "../../api/client";
-import { useApp } from "../../store";
+import { projectName, useApp } from "../../store";
 import { Icon } from "../Icon";
+import { isMac } from "../../lib/desktop";
 import { Button } from "../ui";
 
-const KEYS: Array<[string, string]> = [
-	["Ctrl+K", "命令面板"],
-	["Ctrl+N", "新会话"],
-	["Ctrl+`", "终端"],
-	["Esc", "中断运行中的任务"],
-	["y / a / n", "审批：允许 / 始终允许 / 拒绝"],
-];
-
-type CheckState = "ok" | "bad" | "note";
-
-function CheckRow({ state, children }: { state: CheckState; children: React.ReactNode }) {
-	return (
-		<div className="grid grid-cols-[3ch_1fr]">
-			<span className={state === "ok" ? "text-accent-strong" : state === "bad" ? "text-warn" : "text-faint"}>
-				{state === "ok" ? "✓" : state === "bad" ? "!" : "·"}
-			</span>
-			<span className={state === "ok" ? "text-fg/85" : state === "bad" ? "text-warn" : "text-muted"}>{children}</span>
-		</div>
-	);
+function CheckRow({ ok, label, children }: { ok: boolean; label: string; children: React.ReactNode }) {
+	return <div className="fw-home-check">
+		<span className={`size-1.5 shrink-0 rounded-full ${ok ? "bg-ok" : "bg-warn"}`} aria-hidden="true" />
+		<span className="whitespace-nowrap font-medium">{label}</span>
+		<span className="min-w-0 flex-1 truncate text-right text-muted">{children}</span>
+	</div>;
 }
 
 export function WelcomeView() {
 	const info = useApp((s) => s.info);
 	const projects = useApp((s) => s.projects.projects);
-	const models = useApp((s) => s.models);
-	const activeProjectId = useApp((s) => s.activeProjectId);
-	const activeModels = activeProjectId ? models : [];
-	const { addProjects, setView } = useApp.getState();
+	const { addProjects, setView, openProject } = useApp.getState();
+	const recentProject = [...projects].filter((project) => !project.missing).sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0))[0];
 
 	const [shell, setShell] = useState<ShellInfo | null>(null);
 	const [available, setAvailable] = useState<ModelEntry[]>([]);
@@ -97,148 +78,57 @@ export function WelcomeView() {
 	const pathName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 	return (
-		<div className="grid h-full grid-cols-[minmax(0,1fr)_minmax(330px,34%)]">
-			<section className="fw-welcome-lead flex min-h-0 flex-col overflow-y-auto px-[clamp(36px,7vw,108px)] py-12">
-				<div className="mb-5 flex items-center gap-3">
-					<span aria-hidden="true" className="fw-welcome-mark">✻</span>
-					<span className="text-muted">FloWork · v{info?.version ?? "…"}
-					</span>
-				</div>
-				<h1 className="fw-welcome-word text-balance">从项目开始</h1>
-				<p className="mt-4 max-w-[600px] text-[17px] leading-relaxed text-muted">
-					导入工作目录，把任务交给 AI，再在同一个地方确认工具操作、审查文件修改。
-				</p>
-
-				<div className="fw-card mt-7 max-w-[600px] p-5">
-					<div className="term text-[12.5px] leading-[1.9]">
-						<div className="mb-2 font-sans text-[13px] font-semibold">运行环境</div>
-						<CheckRow state={nodeOk ? "ok" : "bad"}>
-							Node {node ?? "（未知）"}
-							{info?.shell === "electron" ? "（Electron 内置）" : ""}
-						</CheckRow>
-						<CheckRow state={shellOk ? "ok" : "bad"}>
-							{shell?.resolved ? (
-								<>
-									{shell.resolved === shell.gitBash && !shell.shellPathSetting ? "Git Bash" : "bash"} {shell.resolved}
-								</>
-							) : (
-								"未找到可用的 bash（Windows 上建议安装 Git for Windows）"
-							)}
-						</CheckRow>
-						{providerSummary.length > 0 ? (
-							<CheckRow state="ok">模型：{providerSummary.map(([provider, count]) => `${provider} ${count}`).join("、")}</CheckRow>
-						) : (
-							<CheckRow state="bad">还没有配置可用的模型</CheckRow>
-						)}
-						<CheckRow state={projects.length > 0 ? "ok" : "bad"}>
-							{projects.length > 0 ? `${projects.length} 个项目` : "还没有项目"}
-						</CheckRow>
-					</div>
-				</div>
-
-				<div className="mt-8 flex flex-wrap items-center gap-3">
-					<Button variant="primary" size="lg" onClick={() => void useApp.getState().importProjects()}>
-						<Icon name="folder-plus" className="size-4" />
-						导入项目文件夹
-						<span className="font-normal opacity-70">Ctrl+O</span>
-					</Button>
-					<Button size="lg" onClick={() => setView("remote")}>
-						<Icon name="server" className="size-4" />远程主机
-					</Button>
-					<Button size="lg" onClick={() => setView("database")}>
-						<Icon name="database" className="size-4" />数据库工作台
-					</Button>
-					<Button size="lg" onClick={() => setView("settings", "custom")}>
-						配置模型
-					</Button>
-					{projects.length > 0 && (
-						<Button variant="link" onClick={() => setView("chat")}>
-							进入工作台
-							<Icon name="chevron-right" className="size-4" />
+		<div className="fw-home-layout">
+			<div className="fw-home-start">
+				<section className="fw-home-launch" aria-labelledby="fw-home-start-title">
+					<div>
+						<h1 id="fw-home-start-title">项目工作台</h1>
+						<p>从一个目录开启会话，在任务记录中查看执行过程和文件改动。</p>
+						<Button variant="primary" onClick={() => void useApp.getState().importProjects()}>
+							<Icon name="folder-plus" className="size-4" />打开项目文件夹
 						</Button>
-					)}
-				</div>
-
-				<div className="mt-11 max-w-[600px]">
-					<div className="mb-3 text-[12px] font-semibold text-faint">常用快捷键</div>
-					<div className="grid grid-cols-2 gap-x-6 gap-y-2.5">
-						{KEYS.map(([k, v]) => (
-							<div key={k} className="flex items-center gap-2.5 text-[12.5px]">
-								<span className="rounded-md bg-panel-2 px-2 py-1 font-mono text-[11px] text-muted">{k}</span>
-								<span className="truncate text-muted">{v}</span>
+					</div>
+					{recentProject && <button type="button" className="fw-home-resume" onClick={() => void openProject(recentProject.id)} title={recentProject.path}>
+						<Icon name={recentProject.hostId ? "server" : "folder-open"} className="size-4" />
+						<span className="min-w-0 flex-1"><small className="block text-[11px]">{recentProject.lastOpenedAt ? "继续最近项目" : "打开已有项目"}</small><strong className="block truncate text-[15px]">{projectName(recentProject)}</strong></span>
+						<Icon name="arrow-right" className="size-4" />
+					</button>}
+				</section>
+				<div className="fw-home-columns">
+					<section className="fw-home-discovery" aria-labelledby="fw-home-discovery-title">
+						<h2 id="fw-home-discovery-title">从会话记录导入</h2>
+						<p>从本机的 pi 会话记录导入。会话历史保留在原处，不会复制文件。</p>
+						<div className="fw-home-projects" aria-busy={found === null}>
+							{found === null && <p>正在读取已有项目…</p>}
+							{found?.length === 0 && <p>没有发现尚未导入的项目。</p>}
+							{found?.map((project) => {
+								const imported = projects.some((item) => item.path.toLowerCase() === project.path.toLowerCase());
+								return <label className="fw-home-project" key={project.path}>
+									<input type="checkbox" checked={checked.has(project.path) || imported} disabled={busy || imported || !project.exists} onChange={() => toggle(project.path)} />
+									<span className="min-w-0 flex-1"><strong className="block truncate font-medium">{pathName(project.path)}</strong><span className="block truncate font-mono text-[11px] text-muted" title={project.path}>{project.path}</span></span>
+									<span className="shrink-0 text-[11px] text-muted">{imported ? "已导入" : !project.exists ? "路径不存在" : `${project.sessionCount} 个会话`}</span>
+								</label>;
+							})}
+						</div>
+						{!!found?.length && <Button size="sm" disabled={busy || pending.length === 0} onClick={() => void importSelected()}>{busy ? "导入中…" : `导入选中的 ${pending.length} 个项目`}</Button>}
+					</section>
+					<aside className="fw-home-inspector" aria-label="环境与常用入口">
+						<section>
+							<h2>本机环境</h2>
+							<div className="fw-home-checks">
+								<CheckRow label="运行时" ok={nodeOk}>{node ? `Node ${node}${info?.shell === "electron" ? " · 内置" : ""}` : "等待初始化"}</CheckRow>
+								<CheckRow label="终端" ok={shellOk}>{shell?.resolved ? (shell.resolved === shell.gitBash && !shell.shellPathSetting ? "Git Bash" : "Bash") : "未找到 Bash"}</CheckRow>
+								<CheckRow label="模型" ok={providerSummary.length > 0}>{providerSummary.length ? providerSummary.map(([provider, count]) => `${provider} ${count}`).join("、") : "无可用模型"}</CheckRow>
 							</div>
-						))}
-					</div>
+						</section>
+						<section>
+							<h2>需要时再设置</h2>
+							<button type="button" className="fw-side-row" onClick={() => setView("settings", "custom")}><Icon name="cpu" className="size-4" /><span className="flex-1">配置模型</span><Icon name="chevron-right" className="size-3.5" /></button>
+							<button type="button" className="fw-side-row" onClick={() => useApp.getState().setPalette(true, "commands")}><Icon name="search" className="size-4" /><span className="flex-1">命令与快捷键</span><kbd className="fw-keycap">{isMac ? "⌘K" : "Ctrl+K"}</kbd></button>
+						</section>
+					</aside>
 				</div>
-			</section>
-
-			<aside className="flex min-h-0 flex-col overflow-y-auto border-l border-border bg-term px-7 py-12">
-				<h2 className="fw-page-title">发现已有项目</h2>
-				<div className="mt-2 text-[13.5px] leading-relaxed text-muted">
-					来自 pi 的会话记录。勾选后导入为项目，会话历史原样保留，不会复制文件。
-				</div>
-
-				<div className="mt-5 space-y-0.5">
-					{found === null && <div className="px-3 py-2 text-[13px] text-muted">读取中…</div>}
-					{found?.length === 0 && (
-						<div className="px-3 py-2 text-[13px] leading-relaxed text-muted">没有发现尚未导入的项目。可以从左侧导入任何文件夹。</div>
-					)}
-					{found?.map((p) => {
-						const on = checked.has(p.path);
-						const imported = projects.some((x) => x.path.toLowerCase() === p.path.toLowerCase());
-						const disabled = imported || !p.exists;
-						return (
-							<button
-								type="button"
-								key={p.path}
-								disabled={disabled}
-								onClick={() => toggle(p.path)}
-								className={`flex h-12 w-full items-center gap-3 rounded-[10px] px-3 text-left hover:bg-panel-2 ${
-									disabled ? "opacity-60" : ""
-								}`}
-							>
-								<span
-									className={`flex size-4 shrink-0 items-center justify-center rounded-[5px] border ${
-										on || imported ? "border-primary bg-primary text-primary-foreground" : "border-border-strong"
-									}`}
-								>
-									{(on || imported) && <span className="text-[10px] leading-none">✓</span>}
-								</span>
-								<span className="min-w-0 flex-1">
-									<span className="block truncate text-[13.5px] text-fg">{pathName(p.path)}</span>
-									<span className="block truncate font-mono text-[11px] text-faint">{p.path}</span>
-								</span>
-								<span className="shrink-0 text-[11.5px] tabular-nums text-muted">
-									{imported ? "已导入" : !p.exists ? "文件夹不存在" : `${p.sessionCount} 个会话`}
-								</span>
-							</button>
-						);
-					})}
-				</div>
-
-				{found && found.length > 0 && (
-					<div className="mt-5 flex items-center gap-3">
-						<Button disabled={busy || pending.length === 0} onClick={() => void importSelected()}>
-							{busy ? "导入中…" : `导入选中的 ${pending.length} 个项目`}
-						</Button>
-						<Button variant="ghost" onClick={() => setView("chat")}>
-							跳过
-						</Button>
-					</div>
-				)}
-
-				<div className="mt-auto pt-8 font-mono text-[11px] leading-relaxed text-faint">
-					配置目录 {info?.agentDir}
-					<br />
-					与 pi 命令行的 ~/.pi/agent 互不影响
-					{activeModels.length > 0 && (
-						<>
-							<br />
-							当前会话有 {activeModels.length} 个可用模型
-						</>
-					)}
-				</div>
-			</aside>
+			</div>
 		</div>
 	);
 }

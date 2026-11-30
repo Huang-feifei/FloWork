@@ -9,7 +9,6 @@ import { PromptDialog } from "./components/PromptDialog";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { AppUpdateNotice } from "./components/AppUpdateNotice";
 import { DiscoverDialog } from "./components/sidebar/DiscoverDialog";
 import { HostKeyDialog } from "./components/sidebar/HostKeyDialog";
 import { StatusBar } from "./components/StatusBar";
@@ -67,7 +66,7 @@ export function App() {
 	const terminalPanelOpen = useApp((s) => s.terminalPanel);
 	const [databaseOpened, setDatabaseOpened] = useState(view === "database");
 	const [studioOpened, setStudioOpened] = useState(view === "imagegen");
-	const hasWorkspaceSidebar = view !== "settings" && view !== "database" && view !== "imagegen" && view !== "remote";
+	const hasWorkspaceSidebar = view === "chat";
 	useEffect(() => {
 		if (view === "database") setDatabaseOpened(true);
 		if (view === "imagegen") setStudioOpened(true);
@@ -84,63 +83,54 @@ export function App() {
 
 			<div className="fw-shell fw-workbench relative flex h-full flex-col">
 				<TitleBar />
+				<ActivityBar />
 
-				{view === "welcome" ? (
-					<div className="fw-welcome-frame min-h-0 flex-1">
-						<WelcomeView />
-						<AppUpdateNotice welcome />
+				<div className="fw-workspace-frame flex min-h-0 flex-1" data-module={view}>
+					{sidebarOpen && hasWorkspaceSidebar && <Sidebar />}
+					<div className="fw-workspace-body flex min-w-0 flex-1 flex-col">
+						<main className="relative flex min-h-0 flex-1 flex-col" data-view={view}>
+							{(databaseOpened || view === "database") && (
+								<div className={view === "database" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+									<Suspense fallback={<ViewFallback />}>
+										<DatabaseView />
+									</Suspense>
+								</div>
+							)}
+							{(studioOpened || view === "imagegen") && (
+								<div className={view === "imagegen" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
+									<Suspense fallback={<ViewFallback />}>
+										<ImageStudio active={view === "imagegen"} />
+									</Suspense>
+								</div>
+							)}
+							{view === "welcome" ? <WelcomeView /> : view === "remote" || view === "settings" ? (
+								<Suspense fallback={<ViewFallback />}>
+									{view === "remote" ? <RemoteWorkspace /> : <SettingsView />}
+								</Suspense>
+							) : view === "database" || view === "imagegen" ? (
+								null
+							) : view === "gallery" ? (
+								<Suspense fallback={<ViewFallback />}>
+									<ImageLibrary />
+								</Suspense>
+							) : view === "review" ? (
+								<Suspense fallback={<ViewFallback />}>
+									<ReviewView />
+								</Suspense>
+							) : activeProjectId ? (
+								// 远程项目同样是对话区：AI 的工具通过 SSH 在服务器上执行（运维会话）
+								<TerminalView />
+							) : (
+								<div className="flex min-h-0 flex-1">
+									<div className="flex min-w-0 flex-1"><EmptyState /></div>
+									{rightPanel === "browser" && <RightPanel />}
+								</div>
+							)}
+						</main>
+						<BottomPanelSlot open={terminalPanelOpen && view !== "remote" && view !== "welcome"} />
 					</div>
-				) : (
-					<>
-						<div className="fw-workspace-frame flex min-h-0 flex-1">
-							<ActivityBar />
-							{sidebarOpen && hasWorkspaceSidebar && <Sidebar />}
-							<div className="fw-workspace-body flex min-w-0 flex-1 flex-col">
-								<main className="relative flex min-h-0 flex-1 flex-col" data-view={view}>
-									{(databaseOpened || view === "database") && (
-										<div className={view === "database" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-											<Suspense fallback={<ViewFallback />}>
-												<DatabaseView />
-											</Suspense>
-										</div>
-									)}
-									{(studioOpened || view === "imagegen") && (
-										<div className={view === "imagegen" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>
-											<Suspense fallback={<ViewFallback />}>
-												<ImageStudio active={view === "imagegen"} />
-											</Suspense>
-										</div>
-									)}
-									{view === "remote" || view === "settings" ? (
-										<Suspense fallback={<ViewFallback />}>
-											{view === "remote" ? <RemoteWorkspace /> : <SettingsView />}
-										</Suspense>
-									) : view === "database" || view === "imagegen" ? (
-										null
-									) : view === "gallery" ? (
-										<Suspense fallback={<ViewFallback />}>
-											<ImageLibrary />
-										</Suspense>
-									) : view === "review" ? (
-										<Suspense fallback={<ViewFallback />}>
-											<ReviewView />
-										</Suspense>
-									) : activeProjectId ? (
-										// 远程项目同样是对话区：AI 的工具通过 SSH 在服务器上执行（运维会话）
-										<TerminalView />
-									) : (
-										<div className="flex min-h-0 flex-1">
-											<div className="flex min-w-0 flex-1"><EmptyState /></div>
-											{rightPanel === "browser" && <RightPanel />}
-										</div>
-									)}
-								</main>
-								<BottomPanelSlot open={terminalPanelOpen && view !== "remote"} />
-							</div>
-						</div>
-						<StatusBar />
-					</>
-				)}
+				</div>
+				<StatusBar />
 
 				<Notices />
 				<DiscoverDialog />

@@ -16,10 +16,10 @@ const tableKey = (t: DatabaseTable) => JSON.stringify([t.schema, t.name]);
 const quote = (s: string, c: DatabaseConnection) => c.kind === "mysql" ? `\`${s.replace(/`/g, "``")}\`` : `"${s.replace(/"/g, '""')}"`;
 
 function ResultGrid({ result }: { result: DatabaseResult }) {
-	return <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border bg-surface-raised">
+	return <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-surface-raised">
 		<table className="w-full border-collapse text-left font-mono text-[12px]">
-			<thead className="sticky top-0 z-10 bg-term-bar"><tr>{result.columns.map((c, i) => <th key={i} className="min-w-28 whitespace-nowrap border-b border-border px-4 py-2.5 font-semibold text-muted">{c}</th>)}</tr></thead>
-			<tbody>{result.rows.map((r, i) => <tr key={i} className="border-b border-border last:border-0 hover:bg-panel-2">{r.map((cell, j) => <td key={j} className={`max-w-96 truncate px-4 py-2.5 ${cell === null ? "italic text-faint" : "text-fg/85"}`} title={cell === null ? "NULL" : String(cell)}>{cell === null ? "NULL" : typeof cell === "boolean" ? String(cell) : cell}</td>)}</tr>)}</tbody>
+			<thead className="sticky top-0 z-10 bg-term-bar"><tr>{result.columns.map((c, i) => <th key={i} className="min-w-28 whitespace-nowrap border-b border-border px-3 py-2 font-semibold text-muted">{c}</th>)}</tr></thead>
+			<tbody>{result.rows.map((r, i) => <tr key={i} className="border-b border-border last:border-0 hover:bg-panel-2">{r.map((cell, j) => <td key={j} className={`max-w-96 truncate px-3 py-1.5 ${cell === null ? "italic text-faint" : "text-fg/85"}`} title={cell === null ? "NULL" : String(cell)}>{cell === null ? "NULL" : typeof cell === "boolean" ? String(cell) : cell}</td>)}</tr>)}</tbody>
 		</table>
 		{!result.rows.length && <div className="p-8 text-center text-xs text-muted">{result.columns.length ? "没有匹配的数据" : `执行完成 · 影响 ${result.affectedRows} 行`}</div>}
 	</div>;
@@ -36,7 +36,6 @@ export function DatabaseView() {
 	const [error, setError] = useState("");
 	const [revision, setRevision] = useState(0);
 	const [busy, setBusy] = useState(false);
-	const sidebarOpen = useApp(s => s.sidebarOpen);
 	const pushNotice = useApp(s => s.pushNotice);
 	const load = useCallback(async () => { const cs = await api.database.list(); setConnections(cs); setSelectedId(id => cs.some(c => c.id === id) ? id : cs[0]?.id ?? ""); }, []);
 	useEffect(() => { void load().catch(e => setError(errorText(e))); }, [load]);
@@ -48,23 +47,24 @@ export function DatabaseView() {
 		try { await api.database.remove(selected.id); localStorage.removeItem(`flowork.sql.${selected.id}`); await load(); } catch (e) { pushNotice("error", errorText(e)); }
 	};
 	return <div className="flex min-h-0 flex-1 flex-col">
-		<PageHeading title="数据库" detail="浏览表数据、运行 SQL、收藏常用查询。" actions={<Button variant="primary" disabled={busy} onClick={() => setEditor({})}><Icon name="plus" className="size-4" />新建连接</Button>} />
-		<div className="flex min-h-0 flex-1 bg-bg">
-		{sidebarOpen && <aside className="flex w-[clamp(170px,17vw,230px)] shrink-0 flex-col border-r border-border bg-sidebar">
-			<h2 className="px-4 py-4 text-[13px] font-semibold">数据库连接</h2>
-			<div className="min-h-0 flex-1 space-y-1 overflow-y-auto px-2">{connections.map(c => <button key={c.id} type="button" disabled={busy} onClick={() => select(c.id)} className={`flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left ${c.id === selectedId ? "bg-primary-soft text-primary" : "text-muted hover:bg-panel-2"}`}><Icon name="database" className="size-4 shrink-0" /><span className="min-w-0 flex-1"><span className="block truncate text-[13px]">{c.name}</span><span className="block truncate text-[11px] opacity-70">{kinds[c.kind]}{c.sshHostId ? " · SSH" : ""}{c.readOnly ? " · 只读" : " · 可写"}</span></span></button>)}{!connections.length && <p className="px-3 py-4 text-xs leading-5 text-faint">添加 SQLite 文件，或连接 PostgreSQL / MySQL。</p>}</div>
-			<div className="flex gap-2 border-t border-border p-3"><Button size="sm" disabled={!selected || busy} onClick={() => setEditor({ connection: selected })}>编辑…</Button><Button size="sm" variant="ghost" disabled={!selected || busy} onClick={() => void remove()}>移除</Button></div>
-		</aside>}
-		<div className="flex min-w-0 flex-1 flex-col">
+		<PageHeading title="数据库" icon="database" detail="浏览表数据、运行 SQL、收藏常用查询。" actions={connections.length ? <Button variant="primary" disabled={busy} onClick={() => setEditor({})}><Icon name="plus" className="size-4" />新建连接</Button> : undefined} />
+		{connections.length > 0 && <div className="fw-db-selector">
+			<label htmlFor="fw-db-connection" className="text-[12px] font-semibold">当前连接</label>
+			<Select id="fw-db-connection" className="h-8 w-[clamp(180px,28vw,320px)]! py-0!" value={selectedId} disabled={busy} onChange={(event) => select(event.target.value)}>
+				{connections.map((connection) => <option key={connection.id} value={connection.id}>{connection.name} · {kinds[connection.kind]}{connection.sshHostId ? " / SSH" : ""}</option>)}
+			</Select>
+			<Button size="sm" disabled={!selected || busy} onClick={() => setEditor({ connection: selected })}>编辑连接</Button>
+			<Button size="sm" variant="ghost" disabled={!selected || busy} onClick={() => void remove()}>移除</Button>
+		</div>}
+		<div className="flex min-h-0 min-w-0 flex-1 flex-col bg-bg">
 			{error && <div role="alert" className="bg-err-soft p-3 text-xs text-err">{error}<Button size="sm" onClick={() => { setError(""); void load().catch(e => setError(errorText(e))); }}>重试</Button></div>}
-			{selected ? <Workspace key={`${selected.id}:${revision}`} connection={selected} onBusy={setBusy} onEdit={() => setEditor({ connection: selected })} /> : <WorkbenchEmpty icon="database" title="还没有数据库连接" detail="添加 SQLite 文件，或连接 PostgreSQL / MySQL，即可在这里查看表与查询结果。" />}
-		</div>
+			{selected ? <Workspace key={`${selected.id}:${revision}`} connection={selected} onBusy={setBusy} /> : <WorkbenchEmpty icon="database" title="还没有数据库连接" detail="添加 SQLite 文件，或连接 PostgreSQL / MySQL，即可在这里查看表与查询结果。" actions={<Button variant="primary" onClick={() => setEditor({})}><Icon name="plus" className="size-4" />新建连接</Button>} />}
 		</div>
 		{editor && <ConnectionDialog connection={editor.connection} onClose={() => setEditor(undefined)} onSaved={c => { setConnections(cs => [...cs.filter(v => v.id !== c.id), c]); select(c.id); setRevision(r => r + 1); setEditor(undefined); }} />}
 	</div>;
 }
 
-function Workspace({ connection: c, onBusy, onEdit }: { connection: DatabaseConnection; onBusy: (busy: boolean) => void; onEdit: () => void }) {
+function Workspace({ connection: c, onBusy }: { connection: DatabaseConnection; onBusy: (busy: boolean) => void }) {
 	const [view, setView] = useState("data"), [tables, setTables] = useState<DatabaseTable[]>([]), [table, setTable] = useState<DatabaseTable>();
 	const [busy, setBusy] = useState(false), [error, setError] = useState("");
 	const [filter, setFilter] = useState(""), [appliedFilter, setAppliedFilter] = useState("");
@@ -126,14 +126,11 @@ function Workspace({ connection: c, onBusy, onEdit }: { connection: DatabaseConn
 	const current = view === "data" ? page : result;
 	return <div className="flex min-h-0 flex-1 flex-col">
 		<header className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b border-border bg-term-bar px-5 py-2">
-			<span className="max-w-[230px] truncate text-[14px] font-semibold" title={c.name}>{c.name}</span>
-			<Badge>{kinds[c.kind]}</Badge>
+			<Segmented items={[{ id: "data", label: "浏览数据" }, { id: "query", label: "SQL 查询" }]} active={view} onChange={setView} />
 			<Badge tone={c.readOnly ? "muted" : "warn"}>{c.readOnly ? "只读连接" : "写操作需确认"}</Badge>
 			<div className="flex-1" />
-			<Segmented items={[{ id: "data", label: "数据" }, { id: "query", label: "查询" }]} active={view} onChange={setView} />
 			<Button size="sm" variant="ghost" disabled={busy} onClick={() => void operation(loadTables)}>刷新</Button>
 			<Button size="sm" disabled={!current?.columns.length || busy} onClick={() => { if (current) exportCsv(current, `${c.name}-${view === "data" ? table?.name ?? "table" : "query"}`); }}>导出 CSV</Button>
-			<Button size="sm" variant="ghost" disabled={busy} onClick={onEdit}>连接…</Button>
 		</header>
 		{error && <div role="alert" className="mx-5 mt-3 whitespace-pre-wrap break-words rounded-xl bg-err-soft p-3 text-xs text-err">{error}</div>}
 		{busy && <div role="status" className="flex shrink-0 items-center gap-3 px-5 py-2 text-xs text-muted"><span className="animate-pulse">正在执行数据库操作…</span><Button size="sm" onClick={() => void api.database.cancel().catch(e => setError(errorText(e)))}>取消</Button></div>}
@@ -149,10 +146,10 @@ function Workspace({ connection: c, onBusy, onEdit }: { connection: DatabaseConn
 				<details className="shrink-0 text-xs text-faint"><summary className="cursor-pointer">表结构 · 字段类型 / 主键 / 可空</summary><div className="mt-2 flex max-h-32 flex-wrap gap-2 overflow-y-auto">{page.tableColumns.map(col => <span key={col.name} className="rounded-lg bg-panel-2 px-2 py-1 font-mono">{col.name}: {col.type || "ANY"}{col.primaryKey ? " · PK" : ""}{!col.nullable ? " · NOT NULL" : ""}</span>)}</div></details>
 			</> : !busy && <div className="m-auto text-sm text-muted">当前连接没有可浏览的数据表</div>}</div>
 		</> : <div className="flex min-h-0 flex-1">
-			<div className="flex min-w-0 flex-1 flex-col gap-4 px-5 py-4">
-				<div className="shrink-0 overflow-hidden rounded-xl border border-border bg-surface-raised" onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (!busy) void run(); } }}>
+			<div className="flex min-w-0 flex-1 flex-col gap-3 px-5 py-4">
+				<div className="shrink-0 overflow-hidden rounded-lg border border-border bg-surface-raised" onKeyDown={e => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); if (!busy) void run(); } }}>
 					<div className="flex items-center gap-2 border-b border-border px-3 py-1.5"><span className="flex-1 font-mono text-xs">SQL</span><Button size="sm" variant="ghost" disabled={busy} onClick={() => void format()}>格式化</Button><Button size="sm" variant="ghost" disabled={busy || !sql.trim()} onClick={() => void saveQuery()}>保存查询</Button></div>
-					<div className="h-48"><Suspense fallback={<div className="p-4 text-muted">加载 SQL 编辑器…</div>}><CodeEditor path="query.sql" value={sql} editable={!busy} onChange={setSql} revision={sqlRevision} onSave={() => void saveQuery()} onRun={() => { if (!busy) void run(); }} /></Suspense></div>
+					<div className="h-[clamp(105px,23vh,200px)]"><Suspense fallback={<div className="p-4 text-muted">加载 SQL 编辑器…</div>}><CodeEditor path="query.sql" value={sql} editable={!busy} onChange={setSql} revision={sqlRevision} onSave={() => void saveQuery()} onRun={() => { if (!busy) void run(); }} /></Suspense></div>
 					<div className="flex items-center gap-3 border-t border-border px-3 py-2"><Button size="sm" variant="primary" disabled={busy || !sql.trim()} onClick={() => void run()}>运行</Button><kbd className="text-xs text-faint">Ctrl / ⌘ + Enter</kbd><span className="ml-auto text-xs text-faint">单条 SQL · 30 秒超时 · 最多 5,000 行</span></div>
 				</div>
 				<div className="flex items-center gap-2"><span className="text-[13px] font-semibold">结果</span>{result && <><Badge tone="ok">{result.rows.length} 行</Badge><span className="text-xs text-faint">{result.durationMs} ms{!result.readOnly ? ` · 影响 ${result.affectedRows} 行` : ""}</span>{result.truncated && <Badge tone="warn">仅显示前 5,000 行</Badge>}</>}<div className="flex-1" /><Button size="sm" variant="ghost" disabled={!result?.columns.length} onClick={() => { if (result) void navigator.clipboard.writeText(databaseCsv(result.columns, result.rows)).then(() => pushNotice("info", "已复制 CSV")).catch(e => pushNotice("error", errorText(e))); }}>复制为 CSV</Button></div>

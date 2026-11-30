@@ -13,6 +13,7 @@ export const imageLibraryRegression = `(async () => {
 	const dialog = () => document.querySelector('[role="dialog"]');
 	const detail = () => gallery()?.querySelector('[aria-label="图片预览"]');
 	await waitFor(() => tiles().length === 2, '没有加载两张隔离图片');
+	check(gallery().querySelector('.fw-gallery-filters') && !document.querySelector('.fw-context-sidebar'), '图库应只有内置筛选，不应再加载左侧分类栏');
 	check(tiles().every(tile => !tile.querySelector('button, a, input')), '缩略图内部仍有嵌套控件');
 	tiles()[1].click();
 	await waitFor(() => {

@@ -3,7 +3,7 @@ import { displayUserText } from "@shared/skill-text";
 import { collectSessionFiles, isInsideWorkspace } from "../../lib/session-files";
 import { useApp } from "../../store";
 import { Icon } from "../Icon";
-import { WorkbenchEmpty } from "../PageHeading";
+import { PageHeading, WorkbenchEmpty } from "../PageHeading";
 import { DiffRows } from "../diff/DiffRows";
 
 function splitPath(path: string) {
@@ -31,30 +31,25 @@ export function ReviewView() {
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<header className="fw-page-heading flex-wrap">
-				<div className="min-w-0 flex-1">
-					<h1 className="fw-page-title">本会话的文件改动</h1>
-					<p className="mt-1 truncate text-[12px] text-muted">{sessionTitle || firstPrompt || "查看会话记录中的文件差异"}</p>
-				</div>
-				<button type="button" onClick={() => setView("chat")} className="fw-workbench-button">
+			<PageHeading icon="git-compare" title="本会话的文件改动" detail={<p className="truncate">{sessionTitle || firstPrompt || "仅包含本会话记录的写入与编辑，不包含其他 Git 改动。"}</p>}
+				actions={<button type="button" onClick={() => setView("chat")} className="fw-workbench-button">
 					<Icon name="arrow-left" className="size-3.5" />返回会话
-				</button>
-			</header>
+				</button>} />
 			{active ? (
-				<div className="flex min-h-0 flex-1">
-					<nav aria-label="改动文件" className="w-[clamp(172px,18vw,240px)] shrink-0 overflow-y-auto border-r border-border bg-term-bar p-3 sm:p-4">
-						<div className="mb-3 border-b border-border px-2 pb-3">
+				<div className="flex min-h-0 flex-1 flex-col">
+					<nav aria-label="改动文件" className="fw-review-tabs">
+						<div className="shrink-0 py-2">
 							<h2 className="text-[13px] font-semibold">改动文件 · {files.length}</h2>
 							<p className="mt-1.5 flex flex-wrap gap-x-3 text-[11px] tabular-nums text-muted">
 								<span className="text-diff-add-fg">新增 {add} 行</span><span className="text-diff-del-fg">删除 {del} 行</span>
 							</p>
 						</div>
-						<div className="space-y-1">
+						<div className="flex min-w-0 flex-1 gap-1 overflow-x-auto py-2">
 							{files.map((file) => {
 								const { dir, name } = splitPath(file.path);
 								const on = file.path === active.path;
 								return (
-									<button key={file.path} type="button" aria-pressed={on} title={file.path} onClick={() => setSelected(file.path)} className={`flex min-h-12 w-full items-center gap-2 rounded-md px-2.5 py-2 text-left ${on ? "bg-panel-2" : "hover:bg-highlight"}`}>
+									<button key={file.path} type="button" aria-pressed={on} title={file.path} onClick={() => setSelected(file.path)} className="fw-side-row">
 										<Icon name="file-code" className="size-3.5 shrink-0 text-muted" />
 										<span className="min-w-0 flex-1">
 											<span className={`block truncate ${on ? "font-semibold" : ""}`}>{name}</span>
@@ -64,7 +59,6 @@ export function ReviewView() {
 								);
 							})}
 						</div>
-						<p className="mt-4 border-t border-border px-2 pt-3 text-[12px] leading-5 text-muted">只显示本会话记录到的写入、编辑操作。不包含 Git 中的其他改动，也不处理工具审批。</p>
 					</nav>
 					<section className="flex min-w-0 flex-1 flex-col bg-bg" aria-label="所选文件的差异">
 						<header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-border bg-term px-4 py-3 sm:px-6">
