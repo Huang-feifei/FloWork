@@ -14,6 +14,7 @@
 // ---------------------------------------------------------------------------
 
 import type { DatabaseMethods } from "./database";
+import type { ProjectMemoryMethods } from "./project-memory";
 import type { ModelMetadataResult } from "./model-metadata";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -197,7 +198,7 @@ export interface OpsSessionInfo {
 export type ApprovalMode = "auto" | "ask_writes" | "ask_all";
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask_writes";
 /** 只读工具：ask_writes 模式下自动执行 */
-export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls"]);
+export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "read_project_memory"]);
 
 export type ApprovalDecision = "allow" | "allow_session" | "deny";
 
@@ -458,7 +459,7 @@ export interface ExtUIRequest {
 	id: string;
 	method: "select" | "confirm" | "input" | "editor";
 	/** 内置决策工具的展示信息；未设置时为第三方扩展对话框。 */
-	purpose?: "question" | "plan";
+	purpose?: "question" | "plan" | "memory";
 	confirmLabel?: string;
 	cancelLabel?: string;
 	title: string;
@@ -772,7 +773,7 @@ export interface GeneratedImage {
 	edited: boolean;
 }
 
-export interface BackendMethods extends DatabaseMethods {
+export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods {
 	"app.info": { params: undefined; result: AppInfo };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */

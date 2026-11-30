@@ -13,6 +13,7 @@ import { join, resolve } from "node:path";
 import { root } from "./runtime.mjs";
 import { imageStudioRegression, seedImageStudioCache } from "./image-studio-fixtures.mjs";
 import { imageLibraryRegression } from "./image-library-fixtures.mjs";
+import { projectMemoryRegression } from "./project-memory-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
 const prefix = process.argv[3] ?? "ui";
@@ -179,7 +180,7 @@ const verifyWorkspace = `(async () => {
 	await waitFor(() => panel()?.textContent.includes('没有找到匹配的文件'), '没有搜索无结果提示');
 	tab().click();
 	const checked = await waitFor(() => menu()?.querySelector('[role="menuitemradio"][aria-checked="true"]'), '工具菜单未标记当前项');
-	if (checked.dataset.panel !== 'files' || document.activeElement !== checked || menu().querySelectorAll('[role="menuitemradio"]').length !== 4) throw new Error('本地工具菜单当前项或焦点不正确');
+	if (checked.dataset.panel !== 'files' || document.activeElement !== checked || menu().querySelectorAll('[role="menuitemradio"]').length !== 5) throw new Error('本地工具菜单当前项或焦点不正确');
 	checked.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 	await waitFor(() => !menu() && document.activeElement === tab(), 'Esc 关闭菜单后未恢复焦点');
 	tab().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
@@ -406,6 +407,8 @@ const verifyDesktopStart = `(async () => {
 })()`;
 
 const scenes = {
+	"project-memory": [mock, { js: projectMemoryRegression, wait: 120 }],
+	"project-memory-dark": [mock, `document.documentElement.dataset.theme = "dark"`, { js: projectMemoryRegression, wait: 120 }],
 	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
 	empty: [`window.__floworkStore.setState({ view: "chat", activeProjectId: null, cwd: null, handleId: null, messages: [], state: null })`],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
@@ -486,7 +489,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

@@ -17,6 +17,10 @@ function call<M extends BackendMethod>(method: M, params: BackendMethods[M]["par
 }
 
 export const api = {
+	memory: {
+		get: (root: string) => call("memory.get", { root }),
+		save: (root: string, content: string, expectedRevision: string) => call("memory.save", { root, content, expectedRevision }),
+	},
 	info: () => call("app.info", undefined),
 	database: {
 		list: () => call("database.list", undefined),

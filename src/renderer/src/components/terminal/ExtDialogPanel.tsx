@@ -114,7 +114,7 @@ function ConfirmBody({ request, active, respond }: { request: ExtUIRequest; acti
 							<Markdown text={request.message} />
 						</div>
 					)
-				: <div className="whitespace-pre-wrap text-[13px] leading-relaxed text-muted">{request.message}</div>)}
+				: <div className="max-h-[34vh] overflow-auto whitespace-pre-wrap break-words text-[13px] leading-relaxed text-muted"><span className={request.purpose === "memory" ? "font-mono" : undefined}>{request.message}</span></div>)}
 			<div className="flex flex-wrap items-center gap-2 pt-2.5">
 				<button
 					ref={ref}
@@ -195,10 +195,11 @@ function TextBody({ request, active, respond }: { request: ExtUIRequest; active:
 const PURPOSE_TONE = {
 	question: "bg-accent-soft text-accent",
 	plan: "bg-warn-soft text-warn",
+	memory: "bg-accent-soft text-accent",
 	other: "bg-panel-2 text-muted",
 } as const;
 
-const PURPOSE_LABEL = { question: "需要你决策", plan: "计划审批", other: "扩展请求" } as const;
+const PURPOSE_LABEL = { question: "需要你决策", plan: "计划审批", memory: "记忆审核", other: "扩展请求" } as const;
 
 function ExtDialogItem({ request, active }: { request: ExtUIRequest; active: boolean }) {
 	const respondExtUI = useApp((s) => s.respondExtUI);

@@ -42,6 +42,7 @@ import { type ApprovalRequest, createFloworkExtension } from "./flowork-extensio
 import { BackupLog, createOpsExtension, type OpsTarget, probeHostProfile } from "./ops-tools";
 import { getProjectTrust, isProjectTrusted, setProjectTrust } from "./trust";
 import { createSubagentExtension } from "./subagent";
+import { createProjectMemoryExtension } from "./project-memory";
 import { validateSession } from "./session-files";
 import { allowedInPlan, createPlanningExtension, DECISION_TOOLS, restoredWorkMode, WORK_MODE_ENTRY } from "./planning";
 
@@ -178,7 +179,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
-			extensionFactories.push(createMcpExtension());
+			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension());
 			if (subagentSettings.enabled) {
 				extensionFactories.push(createSubagentExtension({ getModelRuntime: () => this.session.modelRuntime }, subagentSettings));
 			}
@@ -331,7 +332,7 @@ ${err.extensionPath}` });
 			return Promise.resolve("计划模式禁止此工具。只能只读探索、ask_user 提问和 submit_plan 提交计划；须用户确认计划后才能修改或运行命令。");
 		}
 		// 决策工具本身会等待用户应答，无需再套一层工具执行审批。
-		if (DECISION_TOOLS.has(request.toolName)) return Promise.resolve(null);
+		if (DECISION_TOOLS.has(request.toolName) || request.toolName === "propose_project_memory") return Promise.resolve(null);
 		const risk = this.assess(request);
 		if (!this.needsApproval(request.toolName, risk)) return Promise.resolve(null);
 		if (signal?.aborted) return Promise.resolve("运行已中断");

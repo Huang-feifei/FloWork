@@ -30,6 +30,7 @@ import { HostStore, type SecretCodec } from "./hosts";
 import { getPiAgentDir, getPiCliSessionsDir } from "./paths";
 import { PreviewServer } from "./preview-server";
 import { ProjectStore, samePath } from "./projects";
+import { ProjectMemoryStore } from "./project-memory";
 import * as remoteFs from "./remote-fs";
 import { probeHost, sshBinary, sshRun } from "./ssh";
 import { TerminalManager } from "./terminal";
@@ -79,6 +80,7 @@ type PushListener = (push: BackendPush) => void;
 export class Backend {
 	readonly workers: WorkerManager;
 	readonly projects = new ProjectStore();
+	private readonly memory = new ProjectMemoryStore();
 	readonly hosts: HostStore;
 	readonly databases: DatabaseManager;
 	/** 真终端按 cwd 归属，不随客户端断线关闭 */
@@ -165,6 +167,12 @@ export class Backend {
 			case "app.pickSavePath":
 				if (!this.host.pickSavePath) throw new Error("当前外壳不支持系统保存对话框");
 				return this.host.pickSavePath((rawParams as BackendMethods["app.pickSavePath"]["params"]).defaultName);
+			case "memory.get":
+			case "memory.save": {
+				const params = rawParams as BackendMethods["memory.save"]["params"];
+				if (await this.hostOf(params.root)) throw new Error("首版项目记忆仅支持本地项目");
+				return method === "memory.get" ? this.memory.get(params.root) : this.memory.save(params.root, params.content, params.expectedRevision);
+			}
 			case "projects.get":
 				return this.projects.get();
 			case "projects.add": {

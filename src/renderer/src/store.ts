@@ -63,7 +63,7 @@ export interface Notice {
 
 export type View = "welcome" | "chat" | "review" | "settings" | "imagegen" | "gallery" | "database" | "remote";
 export type RemoteSection = "hosts" | "recent" | "terminal";
-export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser";
+export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser" | "memory";
 export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "appearance" | "raw";
 /** 命令面板的初始分类：全部 / 命令 / 文件 / 会话 */
 export type PaletteMode = "all" | "commands" | "files" | "sessions";
@@ -284,7 +284,7 @@ function storedRecentRemoteHosts(): Record<string, number> {
 
 function storedPanel(key = PANEL_KEY): RightPanel | null {
 	const v = localStorage.getItem(key);
-	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" ? v : null;
+	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" || v === "memory" ? v : null;
 }
 
 export function canToggleRightPanel(s: Pick<AppState, "view" | "activeProjectId" | "rightPanel" | "lastRightPanel">): boolean {

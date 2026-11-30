@@ -6,6 +6,7 @@ import { Icon } from "../Icon";
 import { ExecutionTreePanel } from "./ExecutionTreePanel";
 import { PanelChooser, type PanelTab } from "./PanelChooser";
 import { ProjectFiles } from "./ProjectFiles";
+import { ProjectMemory } from "./ProjectMemory";
 import { ServerFiles } from "./ServerFiles";
 import { ServerStatus } from "./ServerStatus";
 import { SessionFiles } from "./SessionFiles";
@@ -16,6 +17,7 @@ const PANEL_TABS: readonly PanelTab[] = [
 	{ id: "execution", label: "执行树", hint: "查看任务步骤和工具输出", icon: "list-tree" },
 	{ id: "session", label: "会话文件", hint: "本会话读写过的文件", icon: "file-code" },
 	{ id: "browser", label: "内置浏览器", hint: "在会话旁浏览网页或预览 HTML", icon: "globe" },
+	{ id: "memory", label: "项目记忆", hint: "查看和管理跨会话共享的项目约定与决策", icon: "file-code" },
 	{ id: "server", label: "服务器目录", hint: "浏览远端文件、上传和下载", icon: "folder-open", remoteOnly: true },
 	{ id: "services", label: "服务状态", hint: "查看远端负载、服务与端口", icon: "server", remoteOnly: true },
 ];
@@ -45,9 +47,9 @@ export function RightPanel() {
 	const setRightPanel = useApp((s) => s.setRightPanel);
 	const hasProject = useApp((s) => s.activeProjectId !== null);
 	const isRemote = useApp((s) => !!s.projects.projects.find((p) => p.id === s.activeProjectId)?.hostId);
-	const tabs = PANEL_TABS.filter((tab) => hasProject ? !tab.remoteOnly || isRemote : tab.id === "browser");
+	const tabs = PANEL_TABS.filter((tab) => hasProject ? (tab.id !== "memory" || !isRemote) && (!tab.remoteOnly || isRemote) : tab.id === "browser");
 	// 本地项目里如果存着「服务器目录」，回退到项目文件
-	const active = (panel === "server" || panel === "services") && !isRemote ? "files" : panel;
+	const active = ((panel === "server" || panel === "services") && !isRemote) || (panel === "memory" && isRemote) ? "files" : panel;
 	const ref = useRef<HTMLElement>(null);
 	const [available, setAvailable] = useState(0);
 	const [ratio, setRatio] = useState(initialRatio);
@@ -69,7 +71,7 @@ export function RightPanel() {
 
 	return (
 		<aside ref={ref} id="conversation-tools" aria-label="右侧工具面板" className="fw-inspector fw-conversation-inspector relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-border"
-			style={{ width: isBrowser ? (available ? width : "48%") : active === "session" ? 286 : 300 }}>
+			style={{ width: isBrowser ? (available ? width : "48%") : active === "memory" ? 380 : active === "session" ? 286 : 300 }}>
 			{isBrowser && <div role="separator" aria-label="调整浏览器宽度" aria-orientation="vertical" tabIndex={0}
 				aria-valuemin={Math.round(Math.min(360, available * 0.45))} aria-valuemax={Math.round(Math.max(0, available - 380))} aria-valuenow={width}
 				className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-primary/40 focus:bg-primary/40 focus:outline-none"
@@ -112,6 +114,7 @@ export function RightPanel() {
 				</button>
 			</div>
 			{active === "files" && <ProjectFiles />}
+			{active === "memory" && <ProjectMemory />}
 			{active === "execution" && <ExecutionTreePanel />}
 			{active === "server" && isRemote && <ServerFiles />}
 			{active === "services" && isRemote && <ServerStatus />}

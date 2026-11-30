@@ -82,6 +82,7 @@ export function CommandPalette() {
 				{ icon: "messages", label: "回到会话", when: true, run: () => s.setView("chat") },
 				{ icon: "globe", label: "打开内置浏览器", when: true, run: () => s.openRightPanel("browser") },
 				{ icon: "files", label: "显示项目文件", when: activeProjectId !== null, run: () => s.openRightPanel("files") },
+				{ icon: "file-code", label: "管理项目记忆", when: projects.some((p) => p.id === activeProjectId && !p.hostId), run: () => s.openRightPanel("memory") },
 				{ icon: "panel-right", label: "切换工具面板", key: "Ctrl+Alt+B", when: canToggleTools, run: s.toggleRightPanel },
 				{ icon: "list-tree", label: "切换会话树轨道", when: activeProjectId !== null, run: s.toggleRail },
 				{ icon: "message-square", label: "查看更新内容", when: true, run: () => s.setUpdatedTo(s.info?.version ?? null) },

@@ -104,6 +104,13 @@ export class ExtensionUI {
 		}, undefined, signal, (r) => !r.cancelled && r.confirmed === true);
 	}
 
+	reviewMemory(message: string, signal?: AbortSignal): Promise<boolean> {
+		return this.dialog({
+			method: "confirm", purpose: "memory", title: "审核项目记忆更新", message,
+			confirmLabel: "确认保存记忆", cancelLabel: "不保存",
+		}, undefined, signal, (r) => !r.cancelled && r.confirmed === true);
+	}
+
 	createContext(): ExtensionUIContext {
 		const value = (r: ExtUIResponse) => (r.cancelled ? undefined : r.value);
 		const ctx = {

@@ -24,6 +24,7 @@ const SUITES = [
 	{ name: "hosts", file: "scripts/test-hosts.mjs", needsBuild: false },
 	{ name: "command-risk", file: "scripts/test-command-risk.mjs", needsBuild: false },
 	{ name: "planning", file: "scripts/test-planning.mjs", needsBuild: false },
+	{ name: "project-memory", file: "scripts/test-project-memory.mjs", needsBuild: false },
 	{ name: "prompt-cache", file: "scripts/test-prompt-cache.mjs", needsBuild: false },
 	{ name: "compaction", file: "scripts/test-compaction.mjs", needsBuild: false },
 	{ name: "model-limits", file: "scripts/test-model-limits.mjs", needsBuild: false },
