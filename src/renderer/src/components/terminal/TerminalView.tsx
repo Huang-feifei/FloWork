@@ -141,13 +141,14 @@ function Welcome() {
 	const models = useApp((s) => s.models);
 	const setView = useApp((s) => s.setView);
 	const isOps = useApp((s) => !!s.state?.ops);
+	const insertIntoPrompt = useApp((s) => s.insertIntoPrompt);
 	if (isOps) return <OpsWelcome />;
 	return (
-		<div className="fw-session-empty">
-			<div className="fw-session-empty-mark" aria-hidden="true"><Icon name="messages" className="size-5" /></div>
-			<h2>从一个任务开始</h2>
-			{cwd && <div className="fw-session-empty-path truncate" title={cwd}>{cwd}</div>}
-			<div className="mt-2 text-muted">
+		<div className="fw-session-empty fw-session-start">
+			<div className="fw-session-empty-mark" aria-hidden="true"><Icon name="sparkles" className="size-6" /></div>
+			<div className="fw-session-eyebrow">你的 AI 开发工作台</div>
+			<h2>想构建些什么？</h2>
+			<div className="fw-session-intro text-muted">
 				{models.length === 0 ? (
 					<>
 						尚未配置可用模型，
@@ -156,9 +157,23 @@ function Welcome() {
 						</button>
 					</>
 				) : (
-					"描述你要完成的任务，或用 @ 引用一个项目文件。"
+					"从一个想法、一段代码，或一个待解决的问题开始。"
 				)}
 			</div>
+			<div className="fw-session-starters" aria-label="任务建议">
+				{([
+					{ icon: "files", title: "理解项目", detail: "梳理结构与关键模块", prompt: "请帮我梳理当前项目的目录结构、技术栈和关键模块。" },
+					{ icon: "square-pen", title: "实现功能", detail: "把想法变成可用代码", prompt: "我想在当前项目中实现一个新功能，请先和我确认需求：" },
+					{ icon: "git-compare", title: "检查代码", detail: "发现问题与改进机会", prompt: "请检查当前项目的代码，找出潜在问题，并给出改进建议，暂时不要修改文件。" },
+				] as const).map((item) => (
+					<button key={item.title} type="button" onClick={() => insertIntoPrompt(item.prompt)} className="fw-session-starter">
+						<Icon name={item.icon} className="size-4" />
+						<span><strong>{item.title}</strong><small>{item.detail}</small></span>
+						<Icon name="chevron-right" className="fw-starter-arrow size-3.5" />
+					</button>
+				))}
+			</div>
+			{cwd && <div className="fw-session-empty-path" title={cwd}><Icon name="folder" className="size-3.5 shrink-0" /><span className="truncate">{cwd}</span></div>}
 		</div>
 	);
 }
@@ -740,7 +755,7 @@ export function TerminalView() {
 				<div className="fw-conversation relative flex min-h-0 min-w-0 flex-1 flex-col">
 					<FilePreview />
 					<div className="relative min-h-0 flex-1">
-						<div ref={scrollRef} onScroll={onScroll} className="fw-session-scroll h-full overflow-y-auto text-[14px]">
+						<div ref={scrollRef} onScroll={onScroll} className={`fw-session-scroll h-full overflow-y-auto text-[14px] ${messages.length === 0 && !streaming ? "fw-session-scroll-empty" : ""}`}>
 							<div ref={contentRef} className="fw-session-column flex flex-col gap-5">
 								{messages.length === 0 && !streaming && <Welcome />}
 								<TrustBanner />
@@ -769,6 +784,7 @@ export function TerminalView() {
 							<DecisionDock />
 							<QueueList />
 							<PromptInput />
+							<div className="fw-composer-hints"><span>用 <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 使用命令</span><span><kbd>Enter</kbd> 发送 · <kbd>Shift Enter</kbd> 换行</span></div>
 							<ExtWidgets placement="belowEditor" />
 						</div>
 					</div>

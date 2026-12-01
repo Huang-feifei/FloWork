@@ -1,9 +1,6 @@
 @import "tailwindcss";
 
-/* Apple 设计体系（浅色为默认）：surface 是舞台、卡片是白、primary 蓝只给链接与每屏唯一的 CTA、
- * 绿色只表示成功 / 健康、红色表示破坏性操作。完整规范见 flowork-desktop.vetd/DESIGN.md。
- * token 名称与原型（flowork-desktop.vetd/theme.css）对齐，便于两边同步。
- * 深色主题仍然可用，用的是原来那套深石墨毛玻璃色板（Apple 体系只定义了浅色一套）。 */
+/* 工作台语义 token：石墨深色为默认，浅色与自定义外观继续使用同一套语义。 */
 @theme {
 	/* ---------- 体系基础 token ---------- */
 	--color-surface: #f5f5f7;
@@ -87,28 +84,29 @@
 	/* ---------- 字体：只用系统字栈，等宽字留给终端 / diff / 代码 ---------- */
 	--font-sans:
 		-apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", "PingFang SC",
-		"Microsoft YaHei UI", system-ui, sans-serif;
+		"Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
 	--font-mono: "Cascadia Mono", "JetBrains Mono", "SF Mono", "Sarasa Mono SC", Consolas, "Microsoft YaHei UI", monospace;
 }
 
-/* 深色主题：保留原来那套深石墨毛玻璃色板（越往外越透，窗口背后是桌面壁纸） */
+/* 深色 IDE：不透明的中性石墨表面，避免壁纸与绿色底色干扰代码阅读。 */
 html[data-theme="dark"] {
-	--color-chrome: rgb(8 10 14 / 0.34);
-	--color-sidebar: rgb(14 17 22 / 0.4);
-	--color-bg: rgb(17 20 26 / 0.64);
-	--color-term: rgb(17 20 26 / 0.64);
-	--color-term-bar: rgb(30 35 44 / 0.62);
-	--color-term-prompt: rgb(255 255 255 / 0.06);
-	--color-panel: rgb(30 35 44 / 0.62);
-	--color-panel-2: rgb(255 255 255 / 0.06);
-	--color-glass: rgb(22 26 33 / 0.72);
-	--color-border: rgb(255 255 255 / 0.08);
-	--color-border-strong: rgb(255 255 255 / 0.15);
-	--color-highlight: rgb(255 255 255 / 0.1);
+	color-scheme: dark;
+	--color-chrome: #16181d;
+	--color-sidebar: #1b1d23;
+	--color-bg: #202229;
+	--color-term: #252830;
+	--color-term-bar: #1d1f26;
+	--color-term-prompt: rgb(255 255 255 / 0.04);
+	--color-panel: #252830;
+	--color-panel-2: #2d3039;
+	--color-glass: #252830;
+	--color-border: #ffffff0d;
+	--color-border-strong: #ffffff21;
+	--color-highlight: #ffffff08;
 
-	--color-fg: #dfe3ea;
-	--color-muted: #949daa;
-	--color-faint: #66707c;
+	--color-fg: #e2e5ec;
+	--color-muted: #a1a7b5;
+	--color-faint: #858d9e;
 
 	/* 深色下强调色也是同一支蓝（与浅色体系一致，不再用旧的橙色品牌色） */
 	--color-accent: #0a84ff;
@@ -132,20 +130,20 @@ html[data-theme="dark"] {
 	--color-scrim: rgb(0 0 0 / 0.35);
 
 	/* 与 src/shared/window-colors.ts 的 WINDOW_COLORS.dark 一致（主进程窗口底色） */
-	--color-window: #141417;
-	--color-surface-solid: #1e232c;
+	--color-window: #16181d;
+	--color-surface-solid: #252830;
 	--color-scrollbar: rgb(255 255 255 / 0.16);
 	--color-scrollbar-hover: rgb(255 255 255 / 0.28);
 	--color-shadow: rgb(0 0 0 / 0.6);
-	--color-selection: rgb(240 136 62 / 0.32);
-	--color-inline-code-fg: #ffb37a;
-	--color-inline-code-bg: rgb(240 136 62 / 0.14);
+	--color-selection: rgb(108 156 255 / 0.28);
+	--color-inline-code-fg: #adc8ff;
+	--color-inline-code-bg: rgb(108 156 255 / 0.1);
 	--color-pre-bg: rgb(0 0 0 / 0.28);
 
 	/* 体系新增的 token 在深色下也必须给值，否则卡片会保持白色、蓝字会看不清 */
-	--color-surface: #1c1c1e;
-	--color-surface-raised: #232328;
-	--color-surface-foreground: #e6e8ec;
+	--color-surface: #202229;
+	--color-surface-raised: #2a2d36;
+	--color-surface-foreground: #e2e5ec;
 	--color-primary: #0a84ff;
 	--color-primary-strong: #409cff;
 	--color-primary-soft: rgb(10 132 255 / 0.2);
@@ -156,6 +154,8 @@ html[data-theme="dark"] {
 	--color-danger-foreground: #ffffff;
 	--color-warn-foreground: #1a0e05;
 }
+
+html[data-theme="light"] { color-scheme: light; }
 
 html,
 body,
@@ -690,13 +690,24 @@ html[data-accent="graphite"] {
 	--color-accent-soft: rgb(107 107 112 / 0.14);
 }
 
+/* 深色下提高强调色明度，文字与选中状态保持可读；保留用户自选强调色。 */
+html[data-theme="dark"][data-accent="blue"] { --color-accent: #8aaaff; --color-accent-strong: #426bcc; --color-accent-soft: #739bff1a; }
+html[data-theme="dark"][data-accent="purple"] { --color-accent: #c6a0f6; --color-accent-strong: #7950ac; --color-accent-soft: #c6a0f61a; }
+html[data-theme="dark"][data-accent="pink"] { --color-accent: #eea0c6; --color-accent-strong: #ad3675; --color-accent-soft: #eea0c61a; }
+html[data-theme="dark"][data-accent="red"] { --color-accent: #f49595; --color-accent-strong: #bc414c; --color-accent-soft: #f495951a; }
+html[data-theme="dark"][data-accent="orange"] { --color-accent: #efb17b; --color-accent-strong: #a35c29; --color-accent-soft: #efb17b1a; }
+html[data-theme="dark"][data-accent="yellow"] { --color-accent: #e5ce83; --color-accent-strong: #8c701c; --color-accent-soft: #e5ce831a; }
+html[data-theme="dark"][data-accent="green"] { --color-accent: #92ccb0; --color-accent-strong: #327356; --color-accent-soft: #92ccb01a; }
+html[data-theme="dark"][data-accent="graphite"] { --color-accent: #b1baca; --color-accent-strong: #596577; --color-accent-soft: #b1baca1a; }
+html[data-theme="dark"][data-accent] { --color-primary: var(--color-accent); --color-primary-strong: var(--color-accent-strong); --color-primary-soft: var(--color-accent-soft); }
+
 /* 界面字体：只使用系统字体，不加载外部字体 */
 html[data-font="compact"] {
 	--font-sans:
-		"Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", sans-serif;
+		"Segoe UI Variable Text", "Segoe UI", system-ui, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
 }
 html[data-font="cn"] {
-	--font-sans: "PingFang SC", "Microsoft YaHei UI", "Segoe UI", system-ui, sans-serif;
+	--font-sans: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", system-ui, sans-serif;
 }
 
 /* 等宽字体：终端 / diff / 代码用 */

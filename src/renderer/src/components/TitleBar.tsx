@@ -215,13 +215,6 @@ export function TitleBar() {
 				FloWork
 			</button>
 			<div className="app-drag min-w-4 flex-1 self-stretch" />
-			<button type="button" className="app-no-drag fw-title-search" aria-label="搜索文件、会话和命令"
-				title={`搜索工作区（${isMac ? "⌘K" : "Ctrl+K"}）`} onClick={() => useApp.getState().setPalette(true)}>
-				<Icon name="search" className="size-3.5" />
-				<span className="min-w-0 flex-1 truncate">搜索文件、会话和命令</span>
-				<kbd className="fw-keycap">{isMac ? "⌘K" : "Ctrl+K"}</kbd>
-			</button>
-			<div className="app-drag min-w-4 flex-1 self-stretch" />
 
 			<div className="fw-title-tools" role="group" aria-label="窗口工具">
 				{view !== "welcome" && <LayoutToggle icon="square-terminal" label={`${terminalLabel}（Ctrl+\`）`} on={terminalPanel} controls={inRemote ? "fw-remote-terminal" : "fw-terminal-panel"} onClick={useApp.getState().toggleTerminalSurface} />}

@@ -2,21 +2,28 @@
  * 界面主题：深色 / 浅色 / 跟随系统。
  *
  * - 选择持久化在 localStorage（与右侧面板、项目展开等界面偏好一致，不进 pi 的 settings.json）；
- * - 实际生效的深浅色写在 `<html data-theme="dark|light">`，由 styles.css 的 `html[data-theme="light"]` 覆盖 token；
+ * - 实际生效的深浅色写在 `<html data-theme="dark|light">`，由 styles.css 的主题 token 生效；
  * - 桌面版还会把选择同步给主进程（nativeTheme + 窗口背景），见 syncDesktopTheme。
  */
 export type ThemeMode = "dark" | "light" | "system";
 export type ResolvedTheme = "dark" | "light";
 
 const STORAGE_KEY = "flowork.theme";
+const WORKBENCH_THEME_KEY = "flowork.workbenchTheme.v2";
 const DARK_QUERY = "(prefers-color-scheme: dark)";
 
 export function storedTheme(): ThemeMode {
 	try {
+		// 新工作台仅迁移一次到深色；用户此后切回浅色或跟随系统不会再被覆盖。
+		if (!localStorage.getItem(WORKBENCH_THEME_KEY)) {
+			localStorage.setItem(STORAGE_KEY, "dark");
+			localStorage.setItem(WORKBENCH_THEME_KEY, "1");
+			return "dark";
+		}
 		const value = localStorage.getItem(STORAGE_KEY);
-		return value === "dark" || value === "light" || value === "system" ? value : "light";
+		return value === "dark" || value === "light" || value === "system" ? value : "dark";
 	} catch {
-		return "light";
+		return "dark";
 	}
 }
 
@@ -38,6 +45,7 @@ export function applyTheme(mode: ThemeMode): ResolvedTheme {
 export function storeTheme(mode: ThemeMode): void {
 	try {
 		localStorage.setItem(STORAGE_KEY, mode);
+		localStorage.setItem(WORKBENCH_THEME_KEY, "1");
 	} catch {
 		/* 存储不可用时忽略：本次会话仍然生效 */
 	}

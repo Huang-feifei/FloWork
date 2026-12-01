@@ -83,9 +83,9 @@ export function App() {
 
 			<div className="fw-shell fw-workbench relative flex h-full flex-col">
 				<TitleBar />
-				<ActivityBar />
 
 				<div className="fw-workspace-frame flex min-h-0 flex-1" data-module={view}>
+					<ActivityBar />
 					{sidebarOpen && hasWorkspaceSidebar && <Sidebar />}
 					<div className="fw-workspace-body flex min-w-0 flex-1 flex-col">
 						<main className="relative flex min-h-0 flex-1 flex-col" data-view={view}>

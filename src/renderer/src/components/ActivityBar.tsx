@@ -5,13 +5,14 @@ import { useApp } from "../store";
 type Section = "main" | "connections" | "media" | "settings";
 type Item = {
 	icon: IconName;
+	shortLabel?: string;
 	label: string;
 	active?: boolean;
 	disabled?: boolean;
 	onClick: () => void;
 };
 
-function ActivityItem({ icon, label, active, disabled, onClick }: Item) {
+function ActivityItem({ icon, label, shortLabel, active, disabled, onClick }: Item) {
 	return (
 		<button
 			type="button"
@@ -23,7 +24,7 @@ function ActivityItem({ icon, label, active, disabled, onClick }: Item) {
 			className="fw-rail-item"
 		>
 			<Icon name={icon} className="size-[var(--activity-icon)] shrink-0" />
-			<span>{label === "远程主机（SSH）" ? "远程主机" : label}</span>
+			<span>{shortLabel ?? label}</span>
 		</button>
 	);
 }
@@ -37,17 +38,17 @@ export function ActivityBar() {
 	const inChat = view === "chat";
 	const items: Record<Section, Item[]> = {
 		main: [
-			{ icon: "folder-open", label: "开始使用", active: view === "welcome", onClick: () => setView("welcome") },
+			{ icon: "folder-open", label: "开始使用", shortLabel: "开始", active: view === "welcome", onClick: () => setView("welcome") },
 			{ icon: "messages", label: "会话", active: inChat || view === "review", onClick: () => setView("chat") },
-			{ icon: "files", label: "项目文件", active: hasProject && inChat && rightPanel === "files", disabled: !hasProject, onClick: () => inChat && rightPanel === "files" ? setRightPanel(null) : openRightPanel("files") },
-			{ icon: "file-code", label: "项目记忆", active: localProject && inChat && rightPanel === "memory", disabled: !localProject, onClick: () => inChat && rightPanel === "memory" ? setRightPanel(null) : openRightPanel("memory") },
+			{ icon: "files", label: "项目文件", shortLabel: "文件", active: hasProject && inChat && rightPanel === "files", disabled: !hasProject, onClick: () => inChat && rightPanel === "files" ? setRightPanel(null) : openRightPanel("files") },
+			{ icon: "file-code", label: "项目记忆", shortLabel: "记忆", active: localProject && inChat && rightPanel === "memory", disabled: !localProject, onClick: () => inChat && rightPanel === "memory" ? setRightPanel(null) : openRightPanel("memory") },
 		],
 		connections: [
-			{ icon: "server", label: "远程主机（SSH）", active: view === "remote", onClick: () => setView("remote") },
+			{ icon: "server", label: "远程主机（SSH）", shortLabel: "远程", active: view === "remote", onClick: () => setView("remote") },
 			{ icon: "database", label: "数据库", active: view === "database", onClick: () => setView("database") },
 		],
 		media: [
-			{ icon: "sparkles", label: "图片生成", active: view === "imagegen", onClick: () => setView("imagegen") },
+			{ icon: "sparkles", label: "图片生成", shortLabel: "生成", active: view === "imagegen", onClick: () => setView("imagegen") },
 			{ icon: "image", label: "图片库", active: view === "gallery", onClick: () => setView("gallery") },
 		],
 		settings: [{ icon: "settings", label: "设置", active: view === "settings", onClick: () => setView("settings") }],

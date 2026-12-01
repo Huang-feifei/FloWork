@@ -242,10 +242,10 @@ const waitForReview = `(async () => {
 const verifyUpdateDownload = `(() => {
 	const trigger = document.querySelector('.fw-app-rail .fw-update-trigger');
 	const settings = document.querySelector('.fw-app-rail [title="设置"]');
-	if (!trigger || trigger.dataset.phase !== 'downloading' || !settings || trigger.getBoundingClientRect().right > settings.getBoundingClientRect().left || Math.abs(trigger.getBoundingClientRect().top - settings.getBoundingClientRect().top) > 2) throw new Error('更新入口没有和设置并排放在顶部');
+	if (!trigger || trigger.dataset.phase !== 'downloading' || !settings || trigger.getBoundingClientRect().bottom > settings.getBoundingClientRect().top || Math.abs(trigger.getBoundingClientRect().left - settings.getBoundingClientRect().left) > 2) throw new Error('更新入口没有位于左侧功能栏的设置上方');
 	if (document.querySelector('#fw-update-popover')) throw new Error('后台下载不应主动弹出浮层');
 	const progress = trigger.querySelector('progress');
-	if (progress?.value !== 45 || progress.max !== 100 || !trigger.textContent.includes('45%') || !progress.getBoundingClientRect().height) throw new Error('顶部没有直接显示下载进度');
+	if (progress?.value !== 45 || progress.max !== 100 || !trigger.textContent.includes('45%') || !progress.getBoundingClientRect().height) throw new Error('功能栏没有直接显示下载进度');
 })()`;
 const verifyUpdateProgress = `(() => {
 	const panel = document.querySelector('#fw-update-popover');
@@ -253,7 +253,7 @@ const verifyUpdateProgress = `(() => {
 	if (progress?.value !== 45 || progress?.max !== 100 || panel.textContent.includes('重启安装')) throw new Error('下载安装前的进度或动作不正确');
 	const rect = panel.getBoundingClientRect();
 	const trigger = document.querySelector('.fw-deck .fw-update-trigger')?.getBoundingClientRect();
-	if (!trigger || Math.abs(rect.right - trigger.right) > 2 || rect.top < trigger.bottom) throw new Error('更新浮层没有在顶部入口正下方展开');
+	if (!trigger || rect.left <= trigger.right || Math.abs(rect.bottom - trigger.bottom) > 2 || rect.right > window.innerWidth || rect.top < 0) throw new Error('更新浮层未在功能栏右侧展开或超出窗口');
 })()`;
 const verifyUpdateReady = `(async () => {
 	const button = label => [...document.querySelectorAll('#fw-update-popover button')].find(node => node.textContent.trim() === label);
@@ -379,9 +379,8 @@ const verifyDesktopStart = `(async () => {
 	};
 	const nav = await until(() => document.querySelector('.fw-app-rail'), '主页缺少统一导航');
 	const go = title => nav.querySelector('button[title="' + title + '"]').click();
-	const search = document.querySelector('.fw-title-search');
-	search.click();
-	const input = await until(() => document.querySelector('input[placeholder^="搜索文件、会话、命令"]'), '标题栏没有打开命令搜索');
+	window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
+	const input = await until(() => document.querySelector('input[placeholder^="搜索文件、会话、命令"]'), 'Ctrl+K 没有打开命令搜索');
 	if (document.activeElement !== input) throw new Error('命令搜索没有获得焦点');
 	input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 	await until(() => !document.contains(input), 'Esc 未关闭命令搜索');
@@ -406,11 +405,47 @@ const verifyDesktopStart = `(async () => {
 	if (document.querySelector('.fw-app-rail') !== nav) throw new Error('导航在切页过程中被重建');
 })()`;
 
+const verifyIdeLayout = `(async () => {
+	const pause = () => new Promise(resolve => setTimeout(resolve, 100));
+	await pause();
+	const rail = document.querySelector('.fw-app-rail').getBoundingClientRect();
+	const sidebar = document.querySelector('.fw-context-sidebar').getBoundingClientRect();
+	const heading = document.querySelector('.fw-session-toolbar').getBoundingClientRect();
+	if (rail.width > 65 || sidebar.left < rail.right || Math.abs(rail.top - heading.top) > 1) throw new Error('IDE 功能栏布局错误');
+	if (document.documentElement.dataset.theme !== 'dark') throw new Error('默认主题不是深色');
+	const root = document.querySelector('.fw-workbench');
+	if (root.scrollWidth > root.clientWidth + 1 || document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1) throw new Error('工作台横向溢出');
+	const input = document.querySelector('textarea[aria-label="输入任务"]');
+	const starters = document.querySelectorAll('.fw-session-starter');
+	if (starters.length !== 3 || !input) throw new Error('空会话引导或输入框缺失');
+	starters[0].click();
+	await pause();
+	if (!input.value.includes('目录结构') || document.activeElement !== input || window.__floworkStore.getState().messages.length) throw new Error('任务建议没有只填入草稿并聚焦输入框');
+	Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '');
+	input.dispatchEvent(new Event('input', { bubbles: true }));
+	await pause();
+	const welcome = document.querySelector('.fw-session-start').getBoundingClientRect();
+	const conversation = document.querySelector('.fw-conversation').getBoundingClientRect();
+	if (welcome.left < conversation.left || welcome.right > conversation.right || welcome.bottom > input.getBoundingClientRect().top) throw new Error('空会话引导溢出或遮挡输入框');
+	const app = document.getElementById('root');
+	for (const width of [1280, 1024]) {
+		app.style.width = width + 'px'; app.style.height = '720px';
+		await pause();
+		const main = document.querySelector('main');
+		const composer = document.querySelector('.fw-composer');
+		if (main.scrollWidth > main.clientWidth + 1 || composer.scrollWidth > composer.clientWidth + 1) throw new Error(width + 'px 工作台或输入框溢出');
+		if ([...document.querySelectorAll('.fw-session-starter')].some(node => node.scrollWidth > node.clientWidth + 1)) throw new Error('窄会话区建议卡片溢出');
+	}
+	app.style.removeProperty('width'); app.style.removeProperty('height');
+	await pause();
+})()`;
+
 const scenes = {
 	"project-memory": [mock, { js: projectMemoryRegression, wait: 120 }],
 	"project-memory-dark": [mock, `document.documentElement.dataset.theme = "dark"`, { js: projectMemoryRegression, wait: 120 }],
 	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
 	empty: [`window.__floworkStore.setState({ view: "chat", activeProjectId: null, cwd: null, handleId: null, messages: [], state: null })`],
+	"ide-start": [mock, `window.__floworkStore.setState(s => ({ messages: [], toolRuns: {}, rightPanel: 'execution', railVisible: false, state: { ...s.state, sessionName: '' } }))`, { js: verifyIdeLayout, wait: 120 }],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
 	"tools-menu-dark": [mock, `window.__floworkStore.getState().setRightPanel('files'); document.documentElement.dataset.theme = 'dark'`, { js: `document.querySelector('.fw-inspector-trigger').click()`, wait: 80 }],
@@ -446,8 +481,8 @@ const scenes = {
 		button().click();
 		await until(panel, '未能再次打开终端');
 	})()`, wait: 100 }],
-	settings: [setView("settings")],
-	database: [setView("database")],
+	settings: [{ js: `${setView("settings")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '设置') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('设置页未加载'); })()`, wait: 180 }],
+	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
 	imagegen: [setView("imagegen")],
 	"imagegen-regression": [{ js: imageStudioRegression, wait: 120 }],
 	"imagegen-regression-dark": [`document.documentElement.dataset.theme = "dark"`, { js: imageStudioRegression, wait: 120 }],
@@ -489,7 +524,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

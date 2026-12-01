@@ -130,7 +130,7 @@ function SessionRow({ project, session, selection }: { project: Project; session
 				e.preventDefault();
 				setMenu({ x: e.clientX, y: e.clientY });
 			}}
-			className={`group/session relative flex items-center rounded-[10px] ${selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
+			className={`fw-history-session group/session relative flex items-center rounded-[10px] ${selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
 		>
 			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
@@ -187,13 +187,15 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 				e.preventDefault();
 				if (!locked) setMenu({ x: e.clientX, y: e.clientY });
 			}}
-			className={`group/open relative flex items-center rounded-[10px] ${info.active || selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
+			data-active={info.active}
+			className={`fw-open-session group/open relative flex items-center rounded-[10px] ${info.active || selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
 		>
 			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
 				type="button"
 				disabled={locked || (!!selection && busy)}
 				onClick={() => selection ? selection.toggle(choice) : useApp.getState().activateSession(handleId)}
+				aria-current={info.active ? "page" : undefined}
 				title={label}
 				className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-left"
 			>
@@ -294,9 +296,9 @@ function SessionList({ project }: { project: Project }) {
 	const overflow = list.length > SESSIONS_PREVIEW;
 
 	return (
-		<div className="mt-0.5 mb-1 space-y-0.5 pl-6">
+		<div className="fw-project-sessions mt-1 mb-2 space-y-0.5">
 			{(selecting || handles.length > 0 || (sessions?.length ?? 0) > 0) && (
-				<div className="rounded-[10px] px-2.5 py-1 text-[11.5px]">
+				<div className="fw-session-select rounded-md px-2.5 py-1 text-[11px]" data-selecting={selecting}>
 					{selecting ? (
 						<div className="space-y-1.5">
 							<div className="flex items-center justify-between gap-2">
@@ -449,7 +451,8 @@ function ProjectRow({
 					e.preventDefault();
 					setMenu({ x: e.clientX, y: e.clientY });
 				}}
-				className={`group relative flex items-center gap-1.5 rounded-[10px] py-1.5 pr-1 pl-1.5 ${
+				data-active={active}
+				className={`fw-project-row group relative flex items-center gap-1.5 rounded-[10px] py-1.5 pr-1 pl-1.5 ${
 					active ? "bg-primary-soft" : "hover:bg-panel-2"
 				} ${dropHint === "before" ? "shadow-[inset_0_2px_0_var(--color-accent)]" : ""} ${
 					dropHint === "after" ? "shadow-[inset_0_-2px_0_var(--color-accent)]" : ""
