@@ -129,13 +129,12 @@ const ToolStepNode = memo(function ToolStepNode({
 
 	const filePath = typeof call.arguments.path === "string" ? call.arguments.path : typeof call.arguments.file_path === "string" ? call.arguments.file_path : undefined;
 
-	const subagentDetails =
-		call.name === "subagent" &&
-		final?.details &&
-		typeof final.details === "object" &&
-		"results" in final.details
-			? (final.details as SubagentDetails)
-			: undefined;
+	const details = final?.details ?? (run?.partialResult as { details?: unknown } | undefined)?.details;
+	const subagentDetails = call.name === "subagent" && details && typeof details === "object" && "results" in details
+		? details as SubagentDetails : undefined;
+	useEffect(() => {
+		if (call.name === "subagent" && status === "running") setExpanded(true);
+	}, [call.id, call.name, status]);
 
 	const hasOutput = lines.length > 0 || !!diff || images.length > 0 || !!subagentDetails;
 	const icon = toolIcon(call.name);
@@ -235,7 +234,7 @@ const ToolStepNode = memo(function ToolStepNode({
 				{expanded && hasOutput && (
 					<div className="mt-1.5 ml-1 rounded-lg border border-border/60 bg-pre-bg/60 p-2.5">
 						{subagentDetails ? (
-							<SubagentNestedTree details={subagentDetails} />
+							<SubagentNestedTree key={subagentDetails.runId ?? call.id} details={subagentDetails} live={status === "running"} />
 						) : (
 							<>
 								<div className="mb-1 flex items-center justify-between text-[11px] text-faint">

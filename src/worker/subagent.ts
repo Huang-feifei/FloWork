@@ -18,6 +18,8 @@ import { Type } from "typebox";
 import { DEFAULT_SUBAGENT_SETTINGS, normalizeSubagentSettings, type SubagentSettings } from "@shared/subagent-settings";
 import { getProjectTrust } from "./trust";
 import { discoverAgents } from "./subagent/discovery";
+import { SubagentBatch, SubagentControls } from "./subagent/control";
+import { errorText, usageZero } from "./subagent/format";
 import {
 	runChain,
 	runParallel,
@@ -67,6 +69,8 @@ export function createSubagentExtension(
 	const config = normalizeSubagentSettings(settings);
 	return (pi) => {
 		if (!config.enabled) return;
+		const controls = host.controls ?? new SubagentControls();
+		pi.on("session_shutdown", () => controls.cancelAll());
 		pi.registerTool({
 			name: "subagent",
 			label: "子代理",
@@ -133,46 +137,51 @@ export function createSubagentExtension(
 					}
 				}
 
-				const runStep = (options: RunStepOptions) =>
-					runAgent({
-						ctx,
-						host,
-						agents,
-						agentName: options.agentName,
-						task: options.task,
-						cwd: options.cwd,
-						step: options.step,
-						defaultModel: config.defaultModel,
-						signal,
-						onUpdate: options.onUpdate,
-						makeDetails: options.makeDetails,
-					});
-
-				if (params.chain && params.chain.length > 0) {
-					return runChain(params.chain, {
-						runStep,
-						modeDetails: makeDetails("chain"),
-						onUpdate,
-					});
+				if (hasTasks && params.tasks!.length > config.maxTasks) {
+					return { content: [{ type: "text", text: `并行任务过多，最多 ${config.maxTasks} 个。` }], details: makeDetails("parallel")([]), isError: true };
 				}
-
-				if (params.tasks && params.tasks.length > 0) {
-					return runParallel(params.tasks, {
-						runStep,
-						modeDetails: makeDetails("parallel"),
-						onUpdate,
-						limits: { maxTasks: config.maxTasks, maxConcurrency: config.maxConcurrency },
-					});
+				const tasks = hasChain ? params.chain! : hasTasks ? params.tasks! : [{ agent: params.agent!, task: params.task!, cwd: params.cwd }];
+				const batch = new SubagentBatch(tasks.map((task, index) => ({
+					agent: task.agent,
+					agentSource: agents.find((agent) => agent.name === task.agent)?.source ?? "unknown",
+					task: task.task, output: "", usage: usageZero(),
+					...(hasChain ? { step: index + 1 } : {}),
+				})), makeDetails(fallbackMode), onUpdate, signal);
+				controls.add(batch);
+				const runStep = async (options: RunStepOptions): Promise<SubagentResult> => {
+					const index = options.taskIndex ?? 0;
+					const taskSignal = batch.start(index, options.task);
+					if (!taskSignal) return batch.result(index);
+					try {
+						const result = await runAgent({
+							ctx, host, agents, agentName: options.agentName,
+							task: options.task, cwd: options.cwd, step: options.step,
+							defaultModel: config.defaultModel, signal: taskSignal,
+							onUpdate: (partial) => {
+								const current = partial.details?.results[0];
+								if (current) batch.update(index, current);
+							},
+							makeDetails: options.makeDetails,
+						});
+						return batch.finish(index, result);
+					} catch (error) {
+						return batch.finish(index, { ...batch.result(index), error: errorText(error), aborted: taskSignal.aborted });
+					}
+				};
+				try {
+					batch.publish();
+					const deps = { runStep, modeDetails: makeDetails(fallbackMode) };
+					const result = hasChain ? await runChain(params.chain!, deps)
+						: hasTasks ? await runParallel(params.tasks!, { ...deps, limits: config })
+						: await runSingle(tasks[0]!, deps);
+					batch.complete();
+					return {
+						...result, details: batch.details(),
+						...(batch.manuallyStopped ? { content: [...result.content, { type: "text" as const, text: "用户已手动停止部分或全部子代理。不要自动重试或重新派发被停止的任务，先等待用户进一步指示。" }] } : {}),
+					};
+				} finally {
+					controls.remove(batch);
 				}
-
-				return runSingle(
-					{ agent: params.agent ?? "", task: params.task ?? "", cwd: params.cwd },
-					{
-						runStep,
-						modeDetails: makeDetails("single"),
-						onUpdate,
-					},
-				);
 			},
 		});
 	};

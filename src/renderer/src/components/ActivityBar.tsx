@@ -31,16 +31,13 @@ function ActivityItem({ icon, label, shortLabel, active, disabled, onClick }: It
 
 export function ActivityBar() {
 	const view = useApp((s) => s.view);
-	const hasProject = useApp((s) => s.activeProjectId !== null);
 	const rightPanel = useApp((s) => s.rightPanel);
 	const localProject = useApp((s) => s.projects.projects.some((p) => p.id === s.activeProjectId && !p.hostId));
 	const { setView, setRightPanel, openRightPanel } = useApp.getState();
 	const inChat = view === "chat";
 	const items: Record<Section, Item[]> = {
 		main: [
-			{ icon: "folder-open", label: "开始使用", shortLabel: "开始", active: view === "welcome", onClick: () => setView("welcome") },
 			{ icon: "messages", label: "会话", active: inChat || view === "review", onClick: () => setView("chat") },
-			{ icon: "files", label: "项目文件", shortLabel: "文件", active: hasProject && inChat && rightPanel === "files", disabled: !hasProject, onClick: () => inChat && rightPanel === "files" ? setRightPanel(null) : openRightPanel("files") },
 			{ icon: "file-code", label: "项目记忆", shortLabel: "记忆", active: localProject && inChat && rightPanel === "memory", disabled: !localProject, onClick: () => inChat && rightPanel === "memory" ? setRightPanel(null) : openRightPanel("memory") },
 		],
 		connections: [

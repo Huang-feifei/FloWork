@@ -2,7 +2,7 @@
  * 外观设置：主题 / 字体与字号 / 强调色 / 窗口背景 / 辅助功能。
  *
  * 全部只影响界面外观，保存在本机 localStorage，不写入 pi 的 settings.json。
- * Apple 体系：白卡片分区、蓝色软底选中态、分段控件与开关；改一项立刻生效。
+ * 使用分区与轻量分隔线；主题缩略图采用固定配色，不受当前主题影响。
  */
 import { type ReactNode, useRef, useState } from "react";
 import {
@@ -26,55 +26,27 @@ import { Button, Field, Segmented, Select, Toggle } from "../ui";
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
 	{ id: "system", label: "跟随系统", desc: "随操作系统的浅色 / 深色设置自动切换" },
-	{ id: "dark", label: "深色", desc: "深石墨底 + 同一套蓝色强调" },
-	{ id: "light", label: "浅色", desc: "白卡片 + 蓝色强调（默认）" },
+	{ id: "dark", label: "深色", desc: "深石墨背景，适合低光环境" },
+	{ id: "light", label: "浅色", desc: "明亮背景，清晰呈现内容层级" },
 ];
 
 /** 迷你窗口预览：左半浅右半深表示跟随系统 */
 function Preview({ mode }: { mode: ThemeMode }) {
-	const dark = mode === "dark";
-	const split = mode === "system";
-
+	const tones = mode === "system" ? ["light", "dark"] : [mode];
 	return (
-		<div className="flex h-[58px] overflow-hidden rounded-lg border border-border">
-			{!dark && (
-				<div className={`flex flex-col bg-surface-raised ${split ? "w-1/2 border-r border-border" : "w-full"}`}>
-					<div className="flex h-4 items-center gap-1 border-b border-border bg-surface px-2">
-						<span className="size-1.5 rounded-full bg-border-strong" />
-						<span className="size-1.5 rounded-full bg-border-strong" />
-					</div>
-					<div className="space-y-1.5 p-2">
-						<div className="h-1.5 w-2/3 rounded-full bg-border" />
-						<div className="h-1.5 w-1/2 rounded-full bg-panel-2" />
-						<div className="grid grid-cols-2 gap-1.5 pt-0.5">
-							<div className="h-3 rounded bg-panel-2" />
-							<div className="h-3 rounded bg-panel-2" />
-						</div>
-					</div>
+		<div className="fw-theme-preview" aria-hidden="true">
+			{tones.map((tone) => <div key={tone} className="fw-theme-preview-pane" data-tone={tone}>
+				<div className="fw-theme-preview-bar"><i /><i /><i /></div>
+				<div className="fw-theme-preview-body">
+					<div className="fw-theme-preview-nav"><i /><i /><i /></div>
+					<div className="fw-theme-preview-page"><i /><i /><span /><span /></div>
 				</div>
-			)}
-
-			{(dark || split) && (
-				<div className={`flex flex-col bg-fg ${split ? "w-1/2" : "w-full"}`}>
-					<div className="flex h-4 items-center gap-1 border-b border-white/10 bg-white/10 px-2">
-						<span className="size-1.5 rounded-full bg-white/30" />
-						<span className="size-1.5 rounded-full bg-white/30" />
-					</div>
-					<div className="space-y-1.5 p-2">
-						<div className="h-1.5 w-2/3 rounded-full bg-white/25" />
-						<div className="h-1.5 w-1/2 rounded-full bg-white/15" />
-						<div className="grid grid-cols-2 gap-1.5 pt-0.5">
-							<div className="h-3 rounded bg-white/15" />
-							<div className="h-3 rounded bg-white/15" />
-						</div>
-					</div>
-				</div>
-			)}
+			</div>)}
 		</div>
 	);
 }
 
-/** 分区卡片：标题 + 说明（+ 右侧动作），内容在下面 */
+/** 轻量分区：标题 + 说明（+ 右侧动作），不再嵌套大卡片。 */
 function Section({
 	title,
 	hint,
@@ -89,16 +61,16 @@ function Section({
 	className?: string;
 }) {
 	return (
-		<div className={`fw-card p-5 ${className}`}>
-			<div className="mb-3 flex items-start gap-3">
+		<section className={`fw-appearance-section ${className}`}>
+			<div className="mb-3 flex flex-wrap items-start gap-3">
 				<div className="min-w-0 flex-1">
-					<div className="text-[15px] font-semibold tracking-tight">{title}</div>
+					<h3 className="text-[14px] font-semibold tracking-tight">{title}</h3>
 					{hint && <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{hint}</p>}
 				</div>
 				{action}
 			</div>
 			{children}
-		</div>
+		</section>
 	);
 }
 
@@ -164,7 +136,7 @@ export function AppearanceTab() {
 	};
 
 	return (
-		<div className="space-y-5">
+		<div className="fw-appearance-settings">
 			{/* 主题 */}
 			<Section
 				title="主题"
@@ -179,7 +151,7 @@ export function AppearanceTab() {
 					</span>
 				}
 			>
-				<div className="grid grid-cols-3 gap-4">
+				<div className="fw-theme-options" role="group" aria-label="主题模式">
 					{THEME_OPTIONS.map((option) => {
 						const active = theme === option.id;
 						return (
@@ -187,7 +159,8 @@ export function AppearanceTab() {
 								type="button"
 								key={option.id}
 								onClick={() => setTheme(option.id)}
-								className={`rounded-2xl border p-3 text-left ${
+								aria-pressed={active}
+								className={`fw-theme-option rounded-lg border p-3 text-left ${
 									active ? "border-primary/40 bg-primary-soft" : "border-border hover:bg-panel-2"
 								}`}
 							>
@@ -211,8 +184,8 @@ export function AppearanceTab() {
 				</div>
 			</Section>
 
-			<div className="grid grid-cols-2 items-start gap-5">
-				<div className="space-y-5">
+			<div className="fw-appearance-columns">
+				<div className="fw-appearance-column">
 					{/* 字体与字号 */}
 					<Section title="字体与字号" hint="只用系统字体，不加载外部字体。">
 						<div className="grid grid-cols-2 gap-4">
@@ -251,7 +224,7 @@ export function AppearanceTab() {
 								/>
 							</Field>
 						</div>
-						<div className="mt-4 flex items-center gap-3 rounded-xl bg-panel-2 px-3.5 py-2.5">
+						<div className="mt-4 flex flex-wrap items-center gap-2 rounded-lg bg-panel-2 px-3 py-2.5">
 							<span className="min-w-0 flex-1 truncate text-[14px] text-fg">修复跨分组拖拽后顺序丢失</span>
 							<span className="shrink-0 font-mono text-[12px] text-muted">npm test -- projects</span>
 						</div>
@@ -259,7 +232,7 @@ export function AppearanceTab() {
 
 					{/* 强调色 */}
 					<Section title="强调色" hint="用于链接、选中态与开关；一屏只应用一种。">
-						<div className="flex items-center gap-2.5">
+						<div className="flex flex-wrap items-center gap-2.5">
 							{ACCENTS.map((accent) => {
 								const active = appearance.accent === accent.id;
 								return (
@@ -267,6 +240,8 @@ export function AppearanceTab() {
 										type="button"
 										key={accent.id}
 										title={accent.label}
+										aria-label={accent.label}
+										aria-pressed={active}
 										onClick={() => setAppearance({ accent: accent.id as AccentId })}
 										className={`flex size-7 shrink-0 items-center justify-center rounded-full ${
 											active ? "ring-2 ring-primary/40" : ""
@@ -291,7 +266,7 @@ export function AppearanceTab() {
 					</Section>
 				</div>
 
-				<div className="space-y-5">
+				<div className="fw-appearance-column">
 					{/* 窗口背景 */}
 					<Section title="窗口背景" hint="窗口背后的材质：跟随系统壁纸，或指定一张图片；图片模式下壁纸会透到侧栏与内容区。">
 						<Segmented
@@ -299,7 +274,7 @@ export function AppearanceTab() {
 							active={appearance.bg}
 							onChange={(id) => setAppearance({ bg: id as BgMode })}
 						/>
-						<div className="mt-3 flex items-center gap-2">
+						<div className="mt-3 flex flex-wrap items-center gap-2">
 							{appearance.bgImage ? (
 								<img src={appearance.bgImage} alt="" className="size-9 shrink-0 rounded-[10px] border border-border object-cover" />
 							) : null}

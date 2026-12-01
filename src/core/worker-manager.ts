@@ -287,7 +287,7 @@ interface SessionOwner {
 }
 
 const IDENTITY_COMMANDS = new Set<SessionCommand["type"]>(["new_session", "switch_session", "fork", "navigate_tree", "set_project_trust"]);
-const INTERACTION_COMMANDS = new Set<SessionCommand["type"]>(["abort", "respond_approval", "respond_ext_ui", "set_approval_mode"]);
+const INTERACTION_COMMANDS = new Set<SessionCommand["type"]>(["abort", "stop_subagent", "respond_approval", "respond_ext_ui", "set_approval_mode"]);
 
 /** 常驻 service worker + 每个打开的会话一个 session worker */
 export class WorkerManager {

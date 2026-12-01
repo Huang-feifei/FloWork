@@ -164,8 +164,9 @@ const verifyWorkspace = `(async () => {
 	open('设置'); await heading('设置');
 	toolsShortcut();
 	if (store.getState().rightPanel !== previousPanel) throw new Error('在设置页误改了会话工具面板状态');
-	open('项目文件'); await heading('修复 relativeTime 的边界问题');
-	await waitFor(() => tab()?.dataset.panel === 'files' && document.querySelector('input[placeholder="搜索整个项目"]'), '从设置页打开项目文件失败');
+	open('会话'); await heading('修复 relativeTime 的边界问题');
+	store.getState().setRightPanel('files');
+	await waitFor(() => tab()?.dataset.panel === 'files' && document.querySelector('input[placeholder="搜索整个项目"]'), '右侧项目文件面板未打开');
 	const search = document.querySelector('input[placeholder="搜索整个项目"]');
 	const searchFor = (value) => {
 		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(search, value);
@@ -378,6 +379,7 @@ const verifyDesktopStart = `(async () => {
 		throw new Error(message);
 	};
 	const nav = await until(() => document.querySelector('.fw-app-rail'), '主页缺少统一导航');
+	if (nav.querySelector('button[title="开始使用"], button[title="项目文件"]')) throw new Error('导航栏仍显示已移除的开始或文件入口');
 	const go = title => nav.querySelector('button[title="' + title + '"]').click();
 	window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
 	const input = await until(() => document.querySelector('input[placeholder^="搜索文件、会话、命令"]'), 'Ctrl+K 没有打开命令搜索');
@@ -400,8 +402,8 @@ const verifyDesktopStart = `(async () => {
 	const dialog = await until(() => document.querySelector('[role="dialog"]'), '添加第一台主机未打开设置表单');
 	dialog.querySelector('button[aria-label="关闭对话框"]').click();
 	await until(() => !document.contains(dialog), '主机表单未关闭');
-	go('开始使用');
-	await until(() => document.querySelector('main[data-view="welcome"] .fw-home-start'), '不能回到主页');
+	window.__floworkStore.getState().setView('welcome');
+	await until(() => document.querySelector('main[data-view="welcome"] .fw-home-start'), '欢迎页本身未保留');
 	if (document.querySelector('.fw-app-rail') !== nav) throw new Error('导航在切页过程中被重建');
 })()`;
 

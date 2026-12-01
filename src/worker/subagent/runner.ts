@@ -106,13 +106,14 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 		// 子代理工具本身会从子会话的工具列表中排除，避免无限递归。
 		...(agent.systemPrompt.trim() ? { appendSystemPrompt: [agent.systemPrompt] } : {}),
 	});
-	await loader.reload();
-
 	const configuredTools = agent.tools?.filter((tool) => tool !== "subagent");
 	const tools = configuredTools && configuredTools.length > 0 ? configuredTools : DEFAULT_AGENT_TOOLS;
 
-	let session: AgentSession;
+	let session: AgentSession | undefined;
 	try {
+		signal?.throwIfAborted();
+		await loader.reload();
+		signal?.throwIfAborted();
 		({ session } = await createAgentSession({
 			cwd: childCwd,
 			agentDir,
@@ -125,6 +126,7 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 			tools,
 			excludeTools: ["subagent"],
 		}));
+		signal?.throwIfAborted();
 		// 子会话没有交互界面；扩展按 JSON 模式绑定，和 pi 官方的无头子代理保持一致。
 		await session.bindExtensions({
 			mode: "json",
@@ -132,9 +134,11 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 				// 子代理扩展错误不应打断父会话；错误会通过最终输出或 stderr 体现。
 			},
 		});
+		signal?.throwIfAborted();
 		// 子代理内部工具默认自动执行；连接类命令例外，借用父会话 UI 逐次确认。
 		const previousBeforeToolCall = session.agent.beforeToolCall;
 		session.agent.beforeToolCall = async (toolContext, toolSignal) => {
+			toolSignal?.throwIfAborted();
 			const guard = await confirmSubagentConnection(
 				ctx,
 				agent.name,
@@ -142,20 +146,24 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 				toolContext.args,
 				toolSignal,
 			);
+			toolSignal?.throwIfAborted();
 			if (guard) return guard;
 			return previousBeforeToolCall?.(toolContext, toolSignal);
 		};
 	} catch (error) {
+		session?.dispose();
 		return {
 			agent: agent.name,
 			agentSource: agent.source,
 			task,
 			output: "",
-			error: errorText(error),
+			error: signal?.aborted ? "子代理已停止，未开始模型请求" : errorText(error),
+			aborted: signal?.aborted || undefined,
 			usage: usageZero(),
 			step,
 		};
 	}
+	const child = session!;
 
 	const usage = usageZero();
 	let finalText = "";
@@ -189,7 +197,7 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 		});
 	};
 
-	const unsubscribe = session.subscribe((event) => {
+	const unsubscribe = child.subscribe((event) => {
 		switch (event.type) {
 			case "message_start": {
 				const message = asRecord(event.message);
@@ -248,13 +256,14 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 
 	const onAbort = () => {
 		aborted = true;
-		void session.abort();
+		void child.abort().catch(() => undefined);
 	};
-	if (signal?.aborted) onAbort();
+	if (signal?.aborted) aborted = true;
 	else signal?.addEventListener("abort", onAbort, { once: true });
 
 	try {
-		await session.prompt(task);
+		signal?.throwIfAborted();
+		await child.prompt(task);
 	} catch (caught) {
 		if (aborted || signal?.aborted) {
 			aborted = true;
@@ -265,7 +274,7 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 	} finally {
 		signal?.removeEventListener("abort", onAbort);
 		unsubscribe();
-		session.dispose();
+		child.dispose();
 	}
 
 	if (aborted) error = error ?? "子代理已中断";

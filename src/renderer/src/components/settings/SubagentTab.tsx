@@ -11,6 +11,7 @@ import { api, errorText } from "../../api/client";
 import { useApp } from "../../store";
 import { Button, Field, Select, Toggle } from "../ui";
 import { isMtimeConflict, parseObject, useConfigFile } from "./useConfigFile";
+import { SubagentGuide } from "./SubagentGuide";
 
 type Settings = Record<string, unknown>;
 
@@ -77,7 +78,7 @@ export function SubagentTab() {
 	};
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-5">
 			<section className="fw-card p-6">
 				<div className="flex items-start justify-between gap-6">
 					<div>
@@ -89,6 +90,8 @@ export function SubagentTab() {
 					<Toggle on={current.enabled} onChange={(enabled) => set({ enabled })} />
 				</div>
 			</section>
+
+			<SubagentGuide />
 
 			<section className="fw-card space-y-4 p-6">
 				<div>

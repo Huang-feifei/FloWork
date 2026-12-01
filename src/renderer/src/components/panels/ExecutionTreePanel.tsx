@@ -2,7 +2,7 @@
  * 右侧面板：任务执行进度树全景面板（Execution Tree Panel）。
  * 提供整个会话中所有任务轮次的执行链路图、工具链调用流、耗时与详细输出。
  */
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import type { ChatMessage, ImageAttachment } from "@shared/protocol";
 import { buildTurns, turnChangedFiles, turnKey, type Turn } from "../../lib/session-turns";
 import {
@@ -81,6 +81,8 @@ const DetailStepRow = memo(function DetailStepRow({
 	const run: ToolRun | undefined = useApp((s) => (step.kind === "tool" ? s.toolRuns[step.toolCall.id] : undefined));
 	const isRunning = useApp((s) => s.isRunning);
 	const openPreview = useApp((s) => s.openPreview);
+	const liveSubagentId = step.kind === "tool" && step.toolCall.name === "subagent" && run?.status === "running" ? step.toolCall.id : undefined;
+	useEffect(() => { if (liveSubagentId) setExpanded(true); }, [liveSubagentId]);
 
 	if (step.kind === "thinking") {
 		const text = step.thinkingText ?? "";
@@ -122,13 +124,9 @@ const DetailStepRow = memo(function DetailStepRow({
 
 	const filePath = typeof call.arguments.path === "string" ? call.arguments.path : typeof call.arguments.file_path === "string" ? call.arguments.file_path : undefined;
 
-	const subagentDetails =
-		call.name === "subagent" &&
-		final?.details &&
-		typeof final.details === "object" &&
-		"results" in final.details
-			? (final.details as SubagentDetails)
-			: undefined;
+	const details = final?.details ?? (run?.partialResult as { details?: unknown } | undefined)?.details;
+	const subagentDetails = call.name === "subagent" && details && typeof details === "object" && "results" in details
+		? details as SubagentDetails : undefined;
 
 	return (
 		<div className="relative pl-6 pb-4">
@@ -174,7 +172,7 @@ const DetailStepRow = memo(function DetailStepRow({
 				{expanded && (
 					<div className="mt-2 space-y-2 pt-2 border-t border-border/50">
 						{subagentDetails ? (
-							<SubagentNestedTree details={subagentDetails} />
+							<SubagentNestedTree key={subagentDetails.runId ?? call.id} details={subagentDetails} live={status === "running"} />
 						) : (
 							<>
 								<div>

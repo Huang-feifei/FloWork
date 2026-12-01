@@ -1,9 +1,4 @@
-/**
- * 设置页：顶部为分区索引，下方为独立配置工作面。
- *
- * 导航按「模型接入 / 能力 / 本机与系统」分三组：自定义端点是模型接入的主入口，
- * pi 内置供应商折叠在自定义端点页里（多数用户只接自己的中转，不需要那 17 个内置项）。
- */
+/** 设置页：左侧分类与搜索，右侧独立滚动的配置工作面；不改变各页配置保存逻辑。 */
 import { useState } from "react";
 import { type SettingsTab, useApp } from "../../store";
 import { Icon, type IconName } from "../Icon";
@@ -62,40 +57,45 @@ export function SettingsView() {
 	const visibleGroups = GROUPS.map((group) => ({ ...group, tabs: group.tabs.filter((item) => `${group.title} ${item.label} ${item.desc}`.toLocaleLowerCase().includes(search)) })).filter((group) => group.tabs.length);
 
 	return (
-		<div className="flex min-h-0 flex-1 flex-col">
+		<div className="fw-settings flex min-h-0 min-w-0 flex-1 flex-col">
 			<PageHeading title="设置" icon="settings" detail="配置模型、工具与本机工作环境。"
 				actions={<Button size="sm" onClick={() => setView("settings", "raw")}><Icon name="file-json" className="size-3.5" />打开配置文件</Button>} />
-			<nav aria-label="设置分类" className="fw-settings-index">
-				<div className="fw-settings-groups">
-					{visibleGroups.map((group) => <div key={group.title} className="fw-settings-group">
-						<h2>{group.title}</h2>
-						<div className="fw-settings-links">
-							{group.tabs.map((item) => <button key={item.id} type="button" aria-current={item.id === tab ? "page" : undefined}
-								className="fw-side-row" onClick={() => setView("settings", item.id)}>
-								<Icon name={item.icon} className="size-3.5" /><span>{item.label}</span>
-							</button>)}
-						</div>
-					</div>)}
-					{!visibleGroups.length && <p className="self-center text-sm text-muted">没有匹配的设置。</p>}
+			<div className="fw-settings-layout">
+				<nav aria-label="设置分类" className="fw-settings-index">
+					<div className="fw-settings-search relative">
+						<Icon name="search" className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted" />
+						<Input aria-label="查找设置" placeholder="查找设置" type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="h-8 pl-8! text-xs!" />
+					</div>
+					<div className="fw-settings-groups">
+						{visibleGroups.map((group) => <div key={group.title} className="fw-settings-group">
+							<h2>{group.title}</h2>
+							<div className="fw-settings-links">
+								{group.tabs.map((item) => <button key={item.id} type="button" aria-current={item.id === tab ? "page" : undefined}
+									className="fw-side-row" title={item.desc} onClick={() => setView("settings", item.id)}>
+									<Icon name={item.icon} className="size-3.5" /><span>{item.label}</span>
+								</button>)}
+							</div>
+						</div>)}
+						{!visibleGroups.length && <p role="status" className="px-2 text-xs leading-5 text-muted">没有匹配的设置，试试其他关键词。</p>}
+					</div>
+					<p className="fw-settings-local-note"><Icon name="settings" className="size-3.5 shrink-0" /><span>设置保存在本机</span></p>
+				</nav>
+				<div key={tab} className="fw-settings-content">
+					<article className="fw-settings-sheet" aria-labelledby="settings-section-title">
+						<header className="fw-settings-section-heading">
+							<h2 id="settings-section-title">{current?.label}</h2>
+							<p>{current?.desc}</p>
+						</header>
+						{tab === "custom" && <CustomProvidersTab />}
+						{tab === "resources" && <ResourcesTab />}
+						{tab === "mcp" && <McpTab />}
+						{tab === "subagent" && <SubagentTab />}
+						{tab === "preferences" && <PreferencesTab />}
+						{tab === "appearance" && <AppearanceTab />}
+						{tab === "raw" && <RawConfigTab />}
+						{info?.agentDir && <p className="fw-settings-config-path" title={info.agentDir}>配置目录 <span className="font-mono">{info.agentDir}</span></p>}
+					</article>
 				</div>
-				<div className="relative w-40 shrink-0 self-center">
-					<Icon name="search" className="pointer-events-none absolute top-2.5 left-2.5 size-3.5 text-muted" />
-					<Input aria-label="查找设置" placeholder="查找设置" type="search" value={query} onChange={(event) => setQuery(event.target.value)} className="h-8 pl-8! text-xs!" />
-				</div>
-			</nav>
-			<div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-bg px-[var(--fw-page-pad)] py-5">
-				<article className="fw-settings-sheet">
-					<h2 className="text-[22px] font-semibold tracking-tight">{current?.label}</h2>
-					<p className="mt-1.5 mb-6 text-[13px] leading-relaxed text-muted">{current?.desc}</p>
-					{tab === "custom" && <CustomProvidersTab />}
-					{tab === "resources" && <ResourcesTab />}
-					{tab === "mcp" && <McpTab />}
-					{tab === "subagent" && <SubagentTab />}
-					{tab === "preferences" && <PreferencesTab />}
-					{tab === "appearance" && <AppearanceTab />}
-					{tab === "raw" && <RawConfigTab />}
-					{info?.agentDir && <p className="mt-7 truncate border-t border-border pt-3 text-[11px] text-muted" title={info.agentDir}>配置目录 <span className="font-mono">{info.agentDir}</span></p>}
-				</article>
 			</div>
 		</div>
 	);

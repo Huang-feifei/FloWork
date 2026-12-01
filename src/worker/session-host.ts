@@ -42,6 +42,7 @@ import { type ApprovalRequest, createFloworkExtension } from "./flowork-extensio
 import { BackupLog, createOpsExtension, type OpsTarget, probeHostProfile } from "./ops-tools";
 import { getProjectTrust, isProjectTrusted, setProjectTrust } from "./trust";
 import { createSubagentExtension } from "./subagent";
+import { SubagentControls } from "./subagent/control";
 import { createProjectMemoryExtension } from "./project-memory";
 import { validateSession } from "./session-files";
 import { allowedInPlan, createPlanningExtension, DECISION_TOOLS, restoredWorkMode, WORK_MODE_ENTRY } from "./planning";
@@ -115,6 +116,7 @@ export class SessionHost {
 	/** 本会话中用户选择“始终允许”的工具 */
 	private readonly allowedTools = new Set<string>();
 	private readonly pendingApprovals = new Map<string, PendingApproval>();
+	private readonly subagentControls = new SubagentControls();
 	/** 运行中收到的资源重新加载请求，推迟到本轮结束 */
 	private reloadPending = false;
 	/** 第三方扩展的 ctx.ui（对话框、状态、小组件） */
@@ -181,7 +183,7 @@ export class SessionHost {
 		else {
 			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension());
 			if (subagentSettings.enabled) {
-				extensionFactories.push(createSubagentExtension({ getModelRuntime: () => this.session.modelRuntime }, subagentSettings));
+				extensionFactories.push(createSubagentExtension({ getModelRuntime: () => this.session.modelRuntime, controls: this.subagentControls }, subagentSettings));
 			}
 		}
 		const services = await createAgentSessionServices({
@@ -231,6 +233,7 @@ export class SessionHost {
 
 	/** 运行时替换会话后，事件订阅与扩展绑定都属于旧会话，必须重新绑定 */
 	private async bind(): Promise<void> {
+		this.subagentControls.cancelAll();
 		this.unsubscribe?.();
 		this.extUI.cancelAll();
 		const session = this.session;
@@ -374,6 +377,7 @@ ${err.extensionPath}` });
 
 	/** 切换会话时清空“本会话始终允许”的工具 */
 	private resetApprovals(): void {
+		this.subagentControls.cancelAll();
 		this.denyAllPending("会话已切换");
 		this.allowedTools.clear();
 	}
@@ -393,7 +397,11 @@ ${err.extensionPath}` });
 			}
 			case "reorder_queue":
 				return this.reorderQueue(command.steering, command.followUp);
+			case "stop_subagent":
+				if (typeof command.runId !== "string" || (command.taskId !== undefined && typeof command.taskId !== "string")) throw new Error("无效的子代理停止请求");
+				return { accepted: this.subagentControls.stop(command.runId, command.taskId) };
 			case "abort":
+				this.subagentControls.cancelAll();
 				this.denyAllPending("用户中断了运行");
 				this.extUI.cancelAll();
 				await session.abort();
@@ -605,6 +613,7 @@ ${err.extensionPath}` });
 	}
 
 	async dispose(): Promise<void> {
+		this.subagentControls.cancelAll();
 		this.denyAllPending("会话已关闭");
 		this.extUI.cancelAll();
 		this.unsubscribe?.();

@@ -337,6 +337,8 @@ export type SessionCommand =
 	/** 按给定顺序重建排队消息（pi 队列是 FIFO，重排通过清空后重新入队实现） */
 	| { type: "reorder_queue"; steering: string[]; followUp: string[] }
 	| { type: "abort" }
+	/** 用户停止一个子任务，或该 runId 对应整批子代理；不打断其他批次。 */
+	| { type: "stop_subagent"; runId: string; taskId?: string }
 	| { type: "get_state" }
 	| { type: "get_messages" }
 	| { type: "get_tree" }
@@ -391,6 +393,7 @@ export interface CommandResultMap {
 	clear_queue: QueuedMessages;
 	reorder_queue: SessionQueue;
 	abort: null;
+	stop_subagent: { accepted: boolean };
 	get_state: SessionState;
 	get_messages: ChatMessage[];
 	get_tree: { tree: SessionTreeNode[]; leafId: string | null };
@@ -946,11 +949,12 @@ export const ELECTRON_CHANNELS = {
 // ---------------------------------------------------------------------------
 
 export type SubagentMode = "single" | "parallel" | "chain";
+export type SubagentTaskStatus = "queued" | "running" | "stopping" | "stopped" | "done" | "error";
 
 export interface SubagentToolCall {
 	name: string;
 	argsSummary: string;
-	status: "running" | "done" | "error";
+	status: "running" | "done" | "error" | "stopped";
 	durationMs?: number;
 }
 
@@ -965,6 +969,9 @@ export interface SubagentUsage {
 }
 
 export interface SubagentResult {
+	/** 本次运行内的任务 ID；旧会话记录可能没有。 */
+	taskId?: string;
+	status?: SubagentTaskStatus;
 	agent: string;
 	agentSource: "user" | "project" | "unknown";
 	task: string;
@@ -978,6 +985,8 @@ export interface SubagentResult {
 }
 
 export interface SubagentDetails {
+	/** 每次调用唯一，旧记录或已结束的批次不能用于控制新任务。 */
+	runId?: string;
 	mode: SubagentMode;
 	agentScope: "user" | "project" | "both";
 	projectAgentsDir: string | null;

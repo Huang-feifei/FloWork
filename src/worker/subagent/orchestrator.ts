@@ -56,6 +56,7 @@ export async function runSingle(
 	deps: OrchestratorDeps,
 ): Promise<AgentToolResult<SubagentDetails>> {
 	const result = await deps.runStep({
+		taskIndex: 0,
 		agentName: input.agent,
 		task: input.task,
 		cwd: input.cwd,
@@ -66,7 +67,7 @@ export async function runSingle(
 	return {
 		content: [{
 			type: "text",
-			text: isFailed(result) ? `子代理 ${result.agent} 失败：${resultText(result)}` : resultText(result),
+			text: isFailed(result) ? `子代理 ${result.agent} ${result.aborted ? "已停止" : "失败"}：${resultText(result)}` : resultText(result),
 		}],
 		details: deps.modeDetails([result]),
 		...(isFailed(result) ? { isError: true } : {}),
@@ -101,6 +102,7 @@ export async function runParallel(
 
 	const results = await mapWithConcurrency(tasks, maxConcurrency, async (item, index) => {
 		const result = await deps.runStep({
+			taskIndex: index,
 			agentName: item.agent,
 			task: item.task,
 			cwd: item.cwd,
@@ -121,7 +123,7 @@ export async function runParallel(
 
 	const success = results.filter((result) => !isFailed(result)).length;
 	const summary = results
-		.map((result) => `### [${result.agent}] ${isFailed(result) ? "失败" : "完成"}\n\n${truncate(resultText(result))}`)
+		.map((result) => `### [${result.agent}] ${result.aborted ? "已停止" : isFailed(result) ? "失败" : "完成"}\n\n${truncate(resultText(result))}`)
 		.join("\n\n---\n\n");
 	return {
 		content: [{
@@ -144,6 +146,7 @@ export async function runChain(
 		if (!step) continue;
 		const task = step.task.replace(/\{previous\}/g, previous);
 		const result = await deps.runStep({
+			taskIndex: i,
 			agentName: step.agent,
 			task,
 			cwd: step.cwd,
@@ -164,7 +167,7 @@ export async function runChain(
 			return {
 				content: [{
 					type: "text",
-					text: `链式执行在第 ${i + 1} 步（${step.agent}）失败：${resultText(result)}`,
+					text: `链式执行在第 ${i + 1} 步（${step.agent}）${result.aborted ? "已停止" : "失败"}：${resultText(result)}`,
 				}],
 				details: deps.modeDetails(results),
 				isError: true,
