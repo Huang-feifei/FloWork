@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { GeneratedImage, ImageAttachment } from "@shared/protocol";
-import { normalizeImageSize } from "@shared/image-size";
+import { useCallback, useEffect, useRef, useState, type DragEvent } from "react";
+import type { BackendMethods, GeneratedImage, ImageAttachment } from "@shared/protocol";
+import { COMMON_IMAGE_SIZES, normalizeImageSize } from "@shared/image-size";
 import { api, errorText } from "../../api/client";
 import { useApp } from "../../store";
 import { Icon } from "../Icon";
@@ -10,6 +10,9 @@ import { PageHeading } from "../PageHeading";
 import "./image-studio.css";
 
 const COUNTS = [1, 2, 4];
+
+type BatchInput = BackendMethods["images.generate"]["params"] & { count: number };
+type Shortfall = { input: BatchInput; missing: number; error?: string };
 
 /** 缓存里的图片按需读成 data URL（生成历史不大，单张读一次即可） */
 export function useImagePreview(id: string) {
@@ -41,11 +44,15 @@ function sizeText(size: string) {
 	return size.replace(/(\d+)x(\d+)/i, "$1 × $2");
 }
 
+function isFileDrag(event: DragEvent) {
+	return event.dataTransfer.types.includes("Files");
+}
+
 function ImageThumbnail({ image, selected, onSelect }: { image: GeneratedImage; selected: boolean; onSelect: () => void }) {
 	const url = useImageUrl(image.id);
 	return (
 		<button type="button" className="fw-studio-thumbnail" aria-pressed={selected} aria-label={`预览图片：${image.prompt}`} title={image.prompt} onClick={onSelect}>
-			{url ? <img src={url} alt="" /> : <Icon name="image" className="size-5 text-muted" />}
+			{url ? <img src={url} alt="" draggable={false} /> : <Icon name="image" className="size-5 text-muted" />}
 		</button>
 	);
 }
@@ -53,7 +60,7 @@ function ImageThumbnail({ image, selected, onSelect }: { image: GeneratedImage; 
 export function ImageStudio({ active }: { active: boolean }) {
 	const imageModels = useApp((s) => s.imageModels);
 	const images = useApp((s) => s.images);
-	const busy = useApp((s) => s.imageBusy);
+	const imageBusy = useApp((s) => s.imageBusy);
 	const hasProject = useApp((s) => !!s.activeProjectId);
 	const { generateImages, loadImages, setView, pushNotice, removeImage, attachImage } = useApp.getState();
 	const [prompt, setPrompt] = useState("");
@@ -64,14 +71,21 @@ export function ImageStudio({ active }: { active: boolean }) {
 	const [reference, setReference] = useState<{ fileName: string; image: ImageAttachment }>();
 	const [referenceError, setReferenceError] = useState("");
 	const [reading, setReading] = useState(false);
+	const [dragging, setDragging] = useState(false);
+	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState("");
 	const [error, setError] = useState("");
 	const [createdIds, setCreatedIds] = useState<string[]>([]);
+	const [shortfall, setShortfall] = useState<Shortfall>();
+	const [supplementing, setSupplementing] = useState(false);
 	const [selectedId, setSelectedId] = useState<string>();
 	const [attaching, setAttaching] = useState(false);
 	const fileRef = useRef<HTMLInputElement>(null);
 	const promptRef = useRef<HTMLTextAreaElement>(null);
+	const fullscreenRef = useRef<HTMLDialogElement>(null);
+	const dragDepth = useRef(0);
+	const readingReference = useRef(false);
 	const running = useRef(false);
 
 	const reload = useCallback(async () => {
@@ -83,8 +97,10 @@ export function ImageStudio({ active }: { active: boolean }) {
 	}, [loadImages]);
 	useEffect(() => { if (active) void reload(); }, [active, reload]);
 
+	const busy = imageBusy || supplementing;
 	const model = imageModels.find((item) => item.key === modelKey) ?? imageModels[0];
-	const sizes = [...new Set(model?.sizes.filter(Boolean) ?? [])];
+	const sizes = (model?.sizes ?? []).flatMap((value, _, presets) => normalizeImageSize(value, presets) ?? []);
+	const quickSizes = [...new Set(["", ...COMMON_IMAGE_SIZES.map(({ value }) => value), ...sizes])];
 	const sizeTextInput = model ? sizeSelections[model.key] ?? sizes[0] ?? "" : "";
 	const size = normalizeImageSize(sizeTextInput, sizes);
 	const sizeInvalid = !!sizeTextInput.trim() && !size;
@@ -92,20 +108,39 @@ export function ImageStudio({ active }: { active: boolean }) {
 		if (model) setSizeSelections((previous) => ({ ...previous, [model.key]: value }));
 	};
 	const canReference = !!model?.edits;
+	const canAddReference = canReference && !busy && !reading;
 	const effectiveReference = canReference ? reference?.image : undefined;
 	const batch = createdIds.flatMap((id) => { const item = images.find((image) => image.id === id); return item ? [item] : []; });
 	const history = images.filter((image) => !createdIds.includes(image.id)).slice(0, 8);
-	const selected = images.find((image) => image.id === selectedId) ?? batch[0];
+	const selected = images.find((image) => image.id === selectedId) ?? batch[0] ?? history[0];
 	const preview = useImagePreview(selected?.id ?? "");
 	const stage = busy ? "generating" : error ? "error" : selected ? "ready" : "idle";
 	const canGenerate = !busy && !reading && !sizeInvalid && !!model && !!prompt.trim();
+	const qualityLabel = effectiveReference ? "参考图默认质量" : quality === "hd" ? "高清" : "标准";
+	const sizeLabel = sizeInvalid ? "尺寸无效" : size ? sizeText(size) : "服务商默认";
 
-	async function pickReference(file: File) {
+	useEffect(() => {
+		if (!active || !preview?.url) fullscreenRef.current?.close();
+	}, [active, preview?.url]);
+
+	function clearDrag() {
+		dragDepth.current = 0;
+		setDragging(false);
+	}
+
+	async function pickReference(files: FileList | null) {
+		if (!files?.length || !canAddReference || running.current || readingReference.current) return;
 		setReferenceError("");
-		if (!REFERENCE_TYPES.includes(file.type) || file.size === 0 || file.size > MAX_REFERENCE_BYTES) {
+		if (files.length !== 1) {
+			setReferenceError("一次只能添加一张参考图。");
+			return;
+		}
+		const file = files.item(0);
+		if (!file || !REFERENCE_TYPES.includes(file.type) || file.size === 0 || file.size > MAX_REFERENCE_BYTES) {
 			setReferenceError("请选择不超过 12 MB 的 PNG、JPG 或 WebP 图片。");
 			return;
 		}
+		readingReference.current = true;
 		setReading(true);
 		try {
 			const data = await new Promise<string>((resolve, reject) => {
@@ -117,21 +152,69 @@ export function ImageStudio({ active }: { active: boolean }) {
 			if (!data) throw new Error("参考图没有可读取的内容。");
 			setReference({ fileName: file.name, image: { type: "image", mimeType: file.type, data } });
 		} catch (cause) { setReferenceError(errorText(cause)); }
-		finally { setReading(false); }
+		finally {
+			readingReference.current = false;
+			setReading(false);
+		}
+	}
+
+	async function copyPrompt(text: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+			pushNotice("info", "已复制提示词");
+		} catch (cause) { pushNotice("error", `无法复制提示词：${errorText(cause)}`); }
+	}
+
+	async function usePrompt(text: string) {
+		if (prompt !== text && prompt.trim() && !await askConfirm({
+			title: "替换当前提示词？",
+			message: "只替换提示词，保留当前模型、输出设置和参考图。不会自动生成。",
+			confirmLabel: "替换提示词",
+		})) return;
+		if (running.current || useApp.getState().imageBusy || useApp.getState().view !== "imagegen") return;
+		setPrompt(text);
+		promptRef.current?.focus();
 	}
 
 	async function run() {
-		if (running.current || !canGenerate || !model) return;
+		if (running.current || readingReference.current || !canGenerate || !model) return;
 		running.current = true;
 		setError("");
+		const input: BatchInput = { model: model.key, prompt: prompt.trim(), size, count,
+			quality: effectiveReference ? undefined : quality,
+			reference: effectiveReference ? { dataBase64: effectiveReference.data, mimeType: effectiveReference.mimeType } : undefined };
 		try {
-			const result = await generateImages({ model: model.key, prompt: prompt.trim(), size, count,
-				quality: effectiveReference ? undefined : quality,
-				reference: effectiveReference ? { dataBase64: effectiveReference.data, mimeType: effectiveReference.mimeType } : undefined });
+			const result = await generateImages(input);
 			setCreatedIds(result.map((image) => image.id));
 			setSelectedId(result[0]?.id);
+			setShortfall(result.length < input.count ? { input, missing: input.count - result.length } : undefined);
 		} catch (cause) { setError(errorText(cause)); }
 		finally { running.current = false; }
+	}
+
+	async function supplement() {
+		if (!shortfall || running.current || readingReference.current || useApp.getState().imageBusy) return;
+		const { input } = shortfall;
+		let { missing } = shortfall;
+		running.current = true;
+		setSupplementing(true);
+		setError("");
+		setShortfall({ input, missing });
+		try {
+			// 一次点击只授权补足本批缺少的张数。逐张请求，遇到失败就停，不自动重试。
+			while (missing > 0) {
+				const result = await generateImages({ ...input, count: 1 });
+				if (!result.length) throw new Error("服务商没有返回图片");
+				setCreatedIds((ids) => [...ids, ...result.map((image) => image.id)]);
+				missing -= result.length;
+				setShortfall(missing > 0 ? { input, missing } : undefined);
+			}
+		} catch (cause) {
+			setShortfall({ input, missing, error: errorText(cause) });
+		} finally {
+			running.current = false;
+			setSupplementing(false);
+		}
 	}
 
 	async function bringToChat(image: GeneratedImage) {
@@ -146,7 +229,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 
 	async function remove(image: GeneratedImage) {
 		if (!await askConfirm({ title: "删除这张图片？", message: "将从本机图片库移除这张图片，已插入会话的附件不受影响。", confirmLabel: "删除图片", danger: true })) return;
-		if (useApp.getState().imageBusy) return;
+		if (running.current || useApp.getState().imageBusy) return;
 		try { await removeImage(image.id); }
 		catch (cause) { pushNotice("error", errorText(cause)); }
 	}
@@ -162,8 +245,15 @@ export function ImageStudio({ active }: { active: boolean }) {
 	}
 
 	return (
-		<div className="fw-image-studio flex min-h-0 flex-1 flex-col">
-			<PageHeading title="图片生成" icon="sparkles" detail="填写生成参数，结果自动保存到本机图片库。" actions={
+		<div className="fw-image-studio flex min-h-0 flex-1 flex-col"
+			onDragOver={(event) => {
+				if (isFileDrag(event) && !event.defaultPrevented) {
+					event.preventDefault();
+					event.dataTransfer.dropEffect = "none";
+				}
+			}}
+			onDrop={(event) => { if (isFileDrag(event)) event.preventDefault(); }}>
+			<PageHeading title="图片生成" icon="sparkles" detail="结果自动保存到本机图片库。" actions={
 				<Button size="sm" onClick={() => setView("gallery")}><Icon name="image" className="size-4" />打开图片库</Button>
 			} />
 			<div className="fw-studio-layout">
@@ -176,63 +266,89 @@ export function ImageStudio({ active }: { active: boolean }) {
 						<fieldset disabled={busy} className="fw-studio-fields">
 							<section className="fw-studio-settings-group">
 								<label className="fw-studio-field-label" htmlFor="fw-image-prompt">提示词</label>
-								<textarea ref={promptRef} id="fw-image-prompt" className="fw-studio-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="例如：雨后街角的书店，暖光透过玻璃窗，电影感横幅构图…" />
-								<div className="fw-studio-reference">
-									{reference ? <img src={`data:${reference.image.mimeType};base64,${reference.image.data}`} alt="参考图预览" /> : <Icon name="image" className="size-4 text-muted" />}
-									<div className="min-w-0 flex-1"><p className="truncate text-[12px] font-medium" title={reference?.fileName}>{reference?.fileName ?? "参考图（可选）"}</p><p className="mt-0.5 text-[11.5px] text-muted">{reference && !canReference ? "当前模型不支持参考图，本次不发送。" : model && !canReference ? "当前模型不支持参考图" : "PNG、JPG 或 WebP，最大 12 MB"}</p></div>
-									{reference && <Button size="sm" variant="ghost" disabled={reading} onClick={() => { setReference(undefined); setReferenceError(""); }}>移除</Button>}
-									<Button size="sm" disabled={!canReference || reading} aria-label="添加参考图" onClick={() => fileRef.current?.click()}>{reading ? "读取中…" : reference ? "更换" : "添加"}</Button>
+								<textarea ref={promptRef} id="fw-image-prompt" className="fw-studio-prompt" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="描述画面主体、风格和构图…" />
+								<div className="fw-studio-reference" data-dragging={canAddReference && dragging}
+									onDragEnter={(event) => { if (canAddReference && isFileDrag(event)) { dragDepth.current++; setDragging(true); } }}
+									onDragOver={(event) => {
+										if (!canAddReference || !isFileDrag(event)) return;
+										event.preventDefault();
+										event.dataTransfer.dropEffect = "copy";
+									}}
+									onDragLeave={() => { if (dragDepth.current > 0 && --dragDepth.current === 0) clearDrag(); }}
+									onDrop={(event) => {
+										if (!isFileDrag(event)) return;
+										event.preventDefault();
+										clearDrag();
+										void pickReference(event.dataTransfer.files);
+									}}>
+									{reference ? <img src={`data:${reference.image.mimeType};base64,${reference.image.data}`} alt="参考图预览" draggable={false} /> : <Icon name="image" className="size-4 shrink-0 text-muted" />}
+									<div className="min-w-0 flex-1">
+										<p className="truncate text-[12px] font-medium" title={reference?.fileName}>{canAddReference && dragging ? reference ? "松开以更换参考图" : "松开以添加参考图" : reference?.fileName ?? "参考图（可选）"}</p>
+										<p id="fw-studio-reference-hint" className="fw-studio-hint">{!canReference ? reference ? "当前模型不支持参考图，本次不发送。" : "当前模型不支持参考图" : "可拖入 PNG、JPG 或 WebP（≤ 12 MB）"}</p>
+									</div>
+									{reference && <Button size="sm" variant="ghost" disabled={reading} aria-label="移除参考图" onClick={() => { setReference(undefined); setReferenceError(""); }}>移除</Button>}
+									<Button size="sm" disabled={!canAddReference} aria-label={reference ? "更换参考图" : "添加参考图"} aria-describedby="fw-studio-reference-hint" onClick={() => fileRef.current?.click()}>{reading ? "读取中…" : reference ? "更换" : "添加"}</Button>
 								</div>
-								{referenceError && <p role="alert" className="text-[12px] text-err">{referenceError}</p>}
+								{canReference && referenceError && <p role="alert" className="text-[12px] text-err">{referenceError}</p>}
 								<input ref={fileRef} type="file" accept={REFERENCE_TYPES.join(",")} className="hidden" onChange={(event) => {
-									const file = event.target.files?.[0];
-									event.target.value = "";
-									if (file && canReference && !busy) void pickReference(file);
+									void pickReference(event.currentTarget.files);
+									event.currentTarget.value = "";
 								}} />
 							</section>
 							<section className="fw-studio-settings-group">
-								<h3 className="fw-studio-field-label">图片模型</h3>
+								<div className="fw-studio-group-heading">
+									<h3 className="fw-studio-field-label">图片模型</h3>
+									<button type="button" className="text-[12px] text-primary-strong hover:underline" onClick={() => setView("settings", "custom")}>{model ? "管理模型" : "配置图片模型"}</button>
+								</div>
 								{imageModels.length > 1 ? (
 									<Select aria-label="图片模型" value={model?.key ?? ""} onChange={(event) => setModelKey(event.target.value)}>
 										{imageModels.map((item) => <option key={item.key} value={item.key}>{item.name || item.id} · {item.provider}</option>)}
 									</Select>
 								) : model ? <div className="fw-studio-static"><strong className="min-w-0 break-words">{model.name || model.id}</strong><span className="shrink-0 text-muted">{model.provider}</span></div> :
 									<p className="text-[12px] text-muted">{loading ? "正在读取…" : loadError ? "未能读取配置，请重试。" : "还没有可用的图片模型。"}</p>}
-								<div className="flex flex-wrap items-center gap-2 text-[12px]">
-									<button type="button" className="text-primary-strong hover:underline" onClick={() => setView("settings", "custom")}>{model ? "管理图片模型" : "配置图片模型"}</button>
-									{loadError && <button type="button" title={loadError} className="text-err hover:underline" onClick={() => void reload()}>重新读取</button>}
-								</div>
+								{loadError && <button type="button" title={loadError} className="justify-self-start text-[12px] text-err hover:underline" onClick={() => void reload()}>重新读取</button>}
 							</section>
 							{model && (
 								<section className="fw-studio-settings-group">
-									<h3 className="fw-studio-field-label">输出设置</h3>
-									<div className="flex min-w-0 items-center gap-2">
-										<label htmlFor="fw-image-size" className="shrink-0 text-[12px] text-muted">尺寸</label>
-										<Input id="fw-image-size" maxLength={64} value={sizeTextInput} placeholder="服务商默认" aria-invalid={sizeInvalid || undefined} aria-describedby="fw-image-size-hint" onChange={(event) => setSize(event.target.value)} className="min-w-0 flex-1" />
-										{sizeTextInput && <Button size="sm" variant="ghost" onClick={() => setSize("")}>用默认</Button>}
+									<div className="fw-studio-group-heading">
+										<h3 className="fw-studio-field-label">输出设置</h3>
+										<span className={`truncate text-[11.5px] ${sizeInvalid ? "text-err" : "text-muted"}`} title={sizeLabel}>{sizeLabel}</span>
 									</div>
-									<p id="fw-image-size-hint" className={`text-[11.5px] ${sizeInvalid ? "text-err" : "text-muted"}`}>
-										{sizeInvalid ? "请输入有效宽高，例如 1920 × 1080，或留空。" : "可填自定义宽高，留空用服务商默认。实际支持以服务商为准。"}
-									</p>
-									{sizes.length > 1 && (
-										<div role="group" aria-label="输出尺寸" className="fw-studio-sizes">
-											{sizes.map((value) => {
-												const dimensions = /^(\d{1,5})x(\d{1,5})$/i.exec(value);
-												const ratio = dimensions && Number(dimensions[2]) ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
-												return <button key={value} type="button" data-image-size={value} aria-pressed={size === normalizeImageSize(value, sizes)} className="fw-studio-size" onClick={() => setSize(value)}>
-													<span className="fw-studio-size-mark" style={{ width: ratio >= 1 ? 20 : Math.max(8, 20 * ratio), height: ratio <= 1 ? 20 : Math.max(8, 20 / ratio) }} aria-hidden="true" />{sizeText(value)}
-												</button>;
-											})}
-										</div>
-									)}
+									<div role="group" aria-label="输出尺寸" aria-describedby="fw-studio-size-presets-hint" className="fw-studio-sizes">
+										{quickSizes.map((value) => {
+											const dimensions = /^(\d+)x(\d+)$/.exec(value);
+											const ratio = dimensions ? Number(dimensions[1]) / Number(dimensions[2]) : 1;
+											const label = COMMON_IMAGE_SIZES.find((preset) => preset.value === value)?.label;
+											return <button key={value} type="button" data-image-size={value} aria-pressed={value ? size === value : !sizeTextInput.trim()} className="fw-studio-size" onClick={() => setSize(value)}>
+												{dimensions && <span className="fw-studio-size-mark" style={{ width: ratio >= 1 ? 16 : Math.max(7, 16 * ratio), height: ratio <= 1 ? 16 : Math.max(7, 16 / ratio) }} aria-hidden="true" />}
+												<span>{label && <span className="text-muted">{label} · </span>}{value ? sizeText(value) : "服务商默认"}</span>
+											</button>;
+										})}
+									</div>
+									<p id="fw-studio-size-presets-hint" className="text-[11px] text-muted">尺寸是否支持以服务商为准。</p>
 									<div className="fw-studio-option-row"><span>数量</span><div className="fw-seg" role="group" aria-label="生成数量">{COUNTS.map((value) => <button key={value} type="button" aria-pressed={count === value} className={`fw-seg-item ${count === value ? "fw-seg-item-active" : ""}`} onClick={() => setCount(value)}>{value} 张</button>)}</div></div>
-									<div className="fw-studio-option-row"><span>质量</span>{effectiveReference ? <span className="text-[12px] text-muted">参考图模式使用默认质量</span> : <div className="fw-seg" role="group" aria-label="输出质量">{(["standard", "hd"] as const).map((value) => <button key={value} type="button" aria-pressed={quality === value} className={`fw-seg-item ${quality === value ? "fw-seg-item-active" : ""}`} onClick={() => setQuality(value)}>{value === "hd" ? "高清" : "标准"}</button>)}</div>}</div>
+									<button type="button" className="fw-studio-advanced-toggle" aria-expanded={advancedOpen} aria-controls="fw-studio-advanced" onClick={() => setAdvancedOpen(!advancedOpen)}>
+										<Icon name={advancedOpen ? "chevron-down" : "chevron-right"} className="size-3.5" />
+										<span>高级设置</span>
+										<span className="ml-auto text-muted">{advancedOpen ? qualityLabel : `${qualityLabel} · 自定义尺寸`}</span>
+									</button>
+									<div id="fw-studio-advanced" className="fw-studio-advanced" hidden={!advancedOpen}>
+										<label htmlFor="fw-image-size" className="text-[12px] font-medium">自定义尺寸</label>
+										<div className="flex min-w-0 items-center gap-2">
+											<Input id="fw-image-size" maxLength={64} value={sizeTextInput} placeholder="服务商默认" aria-invalid={sizeInvalid || undefined} aria-describedby="fw-image-size-hint" onChange={(event) => setSize(event.target.value)} className="min-w-0 flex-1" />
+											<Button size="sm" variant="ghost" disabled={!sizeTextInput} onClick={() => setSize("")}>用默认</Button>
+										</div>
+										<p id="fw-image-size-hint" className={`text-[11.5px] ${sizeInvalid ? "text-err" : "text-muted"}`}>
+											{sizeInvalid ? "请输入有效宽高，例如 1920 × 1080，或留空。" : "例如 1920 × 1080。留空用服务商默认。"}
+										</p>
+										<div className="fw-studio-option-row"><span>质量</span>{effectiveReference ? <span className="text-[12px] text-muted">参考图模式使用默认质量</span> : <div className="fw-seg" role="group" aria-label="输出质量">{(["standard", "hd"] as const).map((value) => <button key={value} type="button" aria-pressed={quality === value} className={`fw-seg-item ${quality === value ? "fw-seg-item-active" : ""}`} onClick={() => setQuality(value)}>{value === "hd" ? "高清" : "标准"}</button>)}</div>}</div>
+									</div>
 								</section>
 							)}
 						</fieldset>
 					</div>
 					<footer className="fw-studio-submit">
-						<p className="text-[12px] text-muted">{!model ? "配置图片模型后可生成" : !prompt.trim() ? "填写提示词后可生成" : model.price == null ? "此模型未设置参考价格" : `预估 ¥${(model.price * count).toFixed(2)} · ${count} 张`}</p>
+						<p className={`text-[12px] ${sizeInvalid ? "text-err" : "text-muted"}`}>{!model ? "配置图片模型后可生成" : sizeInvalid ? "请在高级设置里修正尺寸，或选择一个预设。" : !prompt.trim() ? "填写提示词后可生成" : model.price == null ? "此模型未设置参考价格" : `预估 ¥${(model.price * count).toFixed(2)} · ${count} 张`}</p>
 						<Button type="submit" variant="primary" disabled={!canGenerate} className="w-full"><Icon name={busy ? "refresh" : "sparkles"} className={`size-4 ${busy ? "animate-spin" : ""}`} />{busy ? "生成中…" : `生成 ${count} 张`}</Button>
 					</footer>
 				</form>
@@ -244,14 +360,25 @@ export function ImageStudio({ active }: { active: boolean }) {
 							{selected && <span className="fw-studio-dimensions">{sizeText(selected.size)}</span>}
 						</div>
 						{selected && <div className="fw-studio-result-actions" aria-label="图片操作" role="group">
+							<Button size="sm" disabled={!preview?.url} aria-haspopup="dialog" onClick={() => fullscreenRef.current?.showModal()}><Icon name="maximize" className="size-3.5" />全屏预览</Button>
 							<Button size="sm" disabled={!hasProject || attaching} title={hasProject ? undefined : "请先打开一个项目会话"} onClick={() => void bringToChat(selected)}>插入会话</Button>
 							<Button size="sm" onClick={() => void download(selected)}>下载</Button>
 							<Button size="sm" variant="ghost" disabled={busy} className="hover:text-err" onClick={() => void remove(selected)}>删除</Button>
 						</div>}
 					</header>
+					{shortfall && <div className="fw-studio-shortfall">
+						<div className="min-w-0 flex-1">
+							<p className="font-medium text-warn" role="status">本批请求 {shortfall.input.count} 张，已收到 {shortfall.input.count - shortfall.missing} 张</p>
+							<p id="fw-studio-shortfall-hint" className="text-[11.5px] text-muted">补图沿用本批参数，每张单独请求，可能另行计费。</p>
+							{shortfall.error && <p role="alert" className="mt-1 max-h-20 overflow-auto break-words text-[12px] text-err">补生成已停止：{shortfall.error}</p>}
+						</div>
+						<Button size="sm" disabled={busy || reading} aria-describedby="fw-studio-shortfall-hint" onClick={() => void supplement()}>{supplementing ? "补生成中…" : `补生成 ${shortfall.missing} 张`}</Button>
+					</div>}
 					<div className="fw-studio-stage" data-image-stage data-state={stage} aria-busy={busy}>
 						{selected ? (
-							preview?.url ? <img className="fw-studio-result" src={preview.url} alt={selected.prompt} /> : <div className="fw-studio-placeholder"><Icon name="image" className="size-6" /><p>{preview ? "无法读取本地预览，请从图片库检查原图。" : "正在读取本地预览…"}</p></div>
+							preview?.url ? <button type="button" className="fw-studio-result" aria-label="全屏预览图片" aria-haspopup="dialog" onClick={() => fullscreenRef.current?.showModal()}>
+								<img src={preview.url} alt={selected.prompt} draggable={false} />
+							</button> : <div className="fw-studio-placeholder" role="status"><Icon name="image" className="size-6" /><p>{preview ? "无法读取本地预览，请从图片库检查原图。" : "正在读取本地预览…"}</p></div>
 						) : !busy && !error && (
 							<div className="fw-studio-placeholder" role="status">
 								<span className="fw-studio-blank-mark"><Icon name="image" className="size-8" /></span>
@@ -265,7 +392,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 						{busy && (
 							<div className={`fw-studio-stage-status ${selected ? "is-overlay" : ""}`} role="status">
 								<Icon name="refresh" className="size-4 animate-spin" />
-								<div><strong>正在生成图片</strong><p className="text-[12px] text-muted">等待模型返回结果。切换页面不会丢失本次任务。</p></div>
+								<div><strong>{supplementing ? "正在补生成图片" : "正在生成图片"}</strong><p className="text-[12px] text-muted">等待模型返回结果。切换页面不会丢失本次任务。</p></div>
 							</div>
 						)}
 						{!busy && error && (
@@ -277,18 +404,34 @@ export function ImageStudio({ active }: { active: boolean }) {
 					</div>
 					{selected && (
 						<div className="fw-studio-resultbar">
-							<p className="min-w-0 flex-1 truncate" title={selected.prompt}>{selected.prompt}</p>
-							<span className="fw-studio-result-model truncate" title={selected.model}>{selected.model}</span>
+							<div className="fw-studio-result-details">
+								<p className="truncate" title={selected.prompt}>{selected.prompt || "无提示词"}</p>
+								<p className="fw-studio-result-model truncate" title={selected.model}>{selected.model}</p>
+							</div>
+							{selected.prompt && <div className="fw-studio-result-actions" role="group" aria-label="提示词操作">
+								<Button size="sm" variant="ghost" onClick={() => void copyPrompt(selected.prompt)}><Icon name="copy" className="size-3.5" />复制提示词</Button>
+								<Button size="sm" disabled={busy} onClick={() => void usePrompt(selected.prompt)}><Icon name="corner-down-left" className="size-3.5" />复用提示词</Button>
+							</div>}
 						</div>
 					)}
 					{(batch.length > 1 || history.length > 0) && (
 						<div className="fw-studio-filmstrip">
-							{batch.length > 1 && <div><h3>本次结果 · {batch.length} 张</h3><div className="fw-studio-thumbnails">{batch.map((image) => <ImageThumbnail key={image.id} image={image} selected={selected?.id === image.id} onSelect={() => setSelectedId(image.id)} />)}</div></div>}
+							{batch.length > 0 && <div><h3>本次结果 · {batch.length} 张</h3><div className="fw-studio-thumbnails">{batch.map((image) => <ImageThumbnail key={image.id} image={image} selected={selected?.id === image.id} onSelect={() => setSelectedId(image.id)} />)}</div></div>}
 							{history.length > 0 && <div><h3>最近生成</h3><div className="fw-studio-thumbnails">{history.map((image) => <ImageThumbnail key={image.id} image={image} selected={selected?.id === image.id} onSelect={() => setSelectedId(image.id)} />)}</div></div>}
 						</div>
 					)}
 				</section>
 			</div>
+			<dialog ref={fullscreenRef} className="fw-studio-fullscreen" aria-labelledby="fw-studio-fullscreen-title">
+				<header>
+					<div className="fw-studio-canvas-title">
+						<h2 id="fw-studio-fullscreen-title">图片预览</h2>
+						{selected && <span className="fw-studio-dimensions">{sizeText(selected.size)}</span>}
+					</div>
+					<Button size="sm" autoFocus onClick={() => fullscreenRef.current?.close()}><Icon name="x" className="size-4" />关闭预览</Button>
+				</header>
+				{preview?.url && <img className="fw-studio-fullscreen-image" src={preview.url} alt={selected?.prompt || "生成图片"} draggable={false} />}
+			</dialog>
 		</div>
 	);
 }

@@ -50,16 +50,19 @@ const results = models.map((model, index) => ({
 	bytes: previews[index].length, createdAt: 1700000000000 + index, edited: index === 1,
 }));
 
+const supplements = results.map((item, i) => ({ ...results[1], id: `studio-supplement-${i}.png`, bytes: item.bytes }));
+
 /** 只在截图进程使用的临时代理目录内写缓存；UI 通过真实只读 IPC 加载这些图片。 */
-export function seedImageStudioCache(agentDir) {
+export function seedImageStudioCache(agentDir, includeSupplements = false) {
 	const cache = join(agentDir, "images");
 	mkdirSync(cache, { recursive: true });
-	for (const [index, result] of results.entries()) writeFileSync(join(cache, result.id), previews[index]);
-	writeFileSync(join(cache, "index.json"), JSON.stringify({ version: 1, items: results }));
+	const items = includeSupplements ? [...results, ...supplements] : results;
+	for (const [index, result] of items.entries()) writeFileSync(join(cache, result.id), previews[index % previews.length]);
+	writeFileSync(join(cache, "index.json"), JSON.stringify({ version: 1, items }));
 }
 
 /** 这个函数会被序列化到隔离的 Electron 渲染进程，不能引用外部变量。 */
-async function verifyImageStudio({ models, prompt, png, results, previews }) {
+async function verifyImageStudio({ models, prompt, png, results, previews, supplements }) {
 	const store = window.__floworkStore;
 	const previous = store.getState();
 	const calls = [];
@@ -81,7 +84,15 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 	const submit = () => find('button[type="submit"]');
 	const stage = () => find("[data-image-stage]");
 	const waitState = state => waitFor(() => stage()?.dataset.state === state, `画布未进入预期状态：${state}`);
-	const addReference = () => [...(main()?.querySelectorAll("button") ?? [])].find(button => name(button) === "添加参考图");
+	const buttonNamed = (label, scope = document) => [...scope.querySelectorAll("button")].find(button => name(button) === label);
+	const addReference = () => find('button[aria-label="添加参考图"], button[aria-label="更换参考图"]');
+	const dropzone = () => find(".fw-studio-reference");
+	const dispatchDrag = (type, dataTransfer, target = dropzone()) => target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+	const referenceFiles = (...names) => {
+		const transfer = new DataTransfer();
+		for (const filename of names) transfer.items.add(new File([Uint8Array.from(atob(png), char => char.charCodeAt(0))], filename, { type: filename.endsWith(".png") ? "image/png" : "text/plain" }));
+		return transfer;
+	};
 	const unavailable = button => !button || button.matches(":disabled") || button.getAttribute("aria-disabled") === "true";
 	const sizeInput = () => find('#fw-image-size');
 	const enterSize = value => {
@@ -89,6 +100,7 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 		sizeInput().dispatchEvent(new Event("input", { bubbles: true }));
 	};
 	const sizeButtons = () => [...main().querySelectorAll("button[data-image-size]")];
+	const quickSizes = ["", "1024x1024", "1536x1024", "1024x1536"];
 	const choice = () => find('select[aria-label="图片模型"]');
 	const hasSizeOptions = () => [...main().querySelectorAll("select option")].some(option => models.some(model => model.sizes.includes(option.value)));
 	const stageImages = () => [...(stage()?.querySelectorAll("img") ?? [])];
@@ -114,14 +126,14 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 			finish.resolve([result]);
 		}
 	};
-	const begin = async (model, size, reference, hasPrevious = false) => {
+	const begin = async (model, size, reference, hasPrevious = false, count = 1) => {
 		const before = calls.length;
 		check(!unavailable(submit()), "填写提示词后仍无法生成");
 		submit().click();
 		await waitState("generating");
 		check(calls.length === before + 1, "没有且仅有一次生成请求");
 		const payload = calls.at(-1);
-		check(payload.model === model.key && payload.size === size && payload.prompt.trim() === prompt, "生成请求未使用所选模型、尺寸或提示词");
+		check(payload.model === model.key && payload.size === size && payload.prompt.trim() === prompt && payload.count === count, "生成请求未使用所选模型、尺寸、提示词或张数");
 		if (reference) check(payload.reference?.mimeType === "image/png" && payload.reference?.dataBase64 === png, "生成请求缺少所选参考图");
 		else check(!payload.reference, "不支持参考图的模型收到了参考图");
 		check(editor().matches(":disabled") && unavailable(submit()), "生成期间未禁用输入或提交");
@@ -151,9 +163,14 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 	try {
 		await waitFor(() => find("h1")?.textContent.trim() === "图片生成" && editor() && submit() && choice(), "未加载生图工作台");
 		await waitState("idle");
-		await waitFor(() => sizeInput()?.value === "1024x1024" && !sizeInput().readOnly, "唯一预设应可直接编辑");
-		check(!hasSizeOptions() && sizeButtons().length === 0, "唯一尺寸仍然显示为下拉或选项按钮");
+		const advanced = find('[aria-controls="fw-studio-advanced"]');
+		check(advanced?.getAttribute("aria-expanded") === "false" && !sizeInput().getClientRects().length, "高级设置默认未折叠");
+		check(!hasSizeOptions() && JSON.stringify(sizeButtons().map(button => button.dataset.imageSize)) === JSON.stringify(quickSizes), "常用尺寸快捷项缺失或重复");
+		check(find('button[data-image-size="1024x1024"]').getAttribute("aria-pressed") === "true", "模型原有默认尺寸未保留");
 		check(unavailable(addReference()), "文生图模型仍可添加参考图");
+		check(!dispatchDrag("drop", referenceFiles("blocked.png")), "不支持参考图时未阻止拖放的默认行为");
+		await pause();
+		check(!find('img[alt="参考图预览"]'), "不支持参考图时仍接受拖入");
 		check(unavailable(submit()), "空提示词仍可提交");
 		submit().click();
 		setText("   ");
@@ -161,19 +178,27 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 		check(unavailable(submit()) && calls.length === 0, "纯空格提示词未禁止提交");
 
 		await setModel(models[1]);
-		await waitFor(() => sizeButtons().length === models[1].sizes.length && !unavailable(addReference()), "多尺寸选项或参考图入口未显示");
+		await waitFor(() => sizeButtons().length === quickSizes.length + 1 && !unavailable(addReference()), "多尺寸选项或参考图入口未显示");
 		check(!hasSizeOptions() && sizeInput(), "多预设旁未保留尺寸编辑框");
-		check(JSON.stringify(sizeButtons().map(button => button.dataset.imageSize)) === JSON.stringify(models[1].sizes), "尺寸选项未按模型声明显示");
+		check(find('button[data-image-size="512x512"][aria-pressed="true"]'), "自定义模型预设未显示或默认值被快捷尺寸覆盖");
 		const preferred = sizeButtons().find(button => button.dataset.imageSize === "1536x1024");
 		preferred.click();
 		await waitFor(() => preferred.getAttribute("aria-pressed") === "true", "尺寸选中态未更新");
 		const input = find('input[type="file"]');
 		check(input?.accept.includes("image"), "没有接受图片的参考图输入");
-		const transfer = new DataTransfer();
-		transfer.items.add(new File([Uint8Array.from(atob(png), char => char.charCodeAt(0))], "reference.png", { type: "image/png" }));
-		input.files = transfer.files;
+		input.files = referenceFiles("reference.png").files;
 		input.dispatchEvent(new Event("change", { bubbles: true }));
-		await waitFor(() => find('img[alt*="参考图"], img[data-image-reference]'), "没有显示参考图预览");
+		await waitFor(() => find('img[alt="参考图预览"]') && dropzone().textContent.includes("reference.png"), "没有显示文件选择的参考图预览");
+		dispatchDrag("drop", referenceFiles("notes.txt"));
+		await waitFor(() => find('.fw-studio-form [role="alert"]')?.textContent.includes("12 MB"), "未拦截不支持的拖放格式");
+		dispatchDrag("drop", referenceFiles("one.png", "two.png"));
+		await waitFor(() => find('.fw-studio-form [role="alert"]')?.textContent.includes("一张"), "未拦截一次拖入多图");
+		check(dropzone().textContent.includes("reference.png"), "无效的拖放清掉了已有参考图");
+		const dropped = referenceFiles("dropped.png");
+		dispatchDrag("dragenter", dropped);
+		await waitFor(() => dropzone().dataset.dragging === "true", "拖放区域没有高亮反馈");
+		check(!dispatchDrag("dragover", dropped) && !dispatchDrag("drop", dropped), "拖放未阻止默认行为");
+		await waitFor(() => dropzone().textContent.includes("dropped.png") && dropzone().dataset.dragging === "false", "拖放未更新参考图或清除高亮");
 		setText(prompt);
 		await waitFor(() => !unavailable(submit()), "已填写的提示词未解锁提交");
 		await begin(models[1], "1536x1024", true);
@@ -181,6 +206,8 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 
 		await setModel(models[0]);
 		await waitFor(() => sizeInput()?.value === "1024x1024" && unavailable(addReference()), "切换模型后没有更新尺寸或能力");
+		advanced.click();
+		await waitFor(() => sizeInput().getClientRects().length && !sizeInput().readOnly, "展开后无法编辑自定义尺寸");
 		enterSize("0x1080");
 		await waitFor(() => sizeInput().getAttribute("aria-invalid") === "true" && unavailable(submit()), "非法尺寸未拦截");
 		enterSize("1920 × 1080");
@@ -188,8 +215,8 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 		await begin(models[0], "1920x1080", false);
 		await checkFailed();
 		check(sizeInput().value === "1920 × 1080", "失败后没有保留自定义尺寸");
-		[...main().querySelectorAll('button')].find(button => button.textContent.trim() === "用默认").click();
-		await waitFor(() => sizeInput().value === "", "服务商默认没有清空尺寸");
+		find('button[data-image-size=""]').click();
+		await waitFor(() => sizeInput().value === "" && find('button[data-image-size=""]').getAttribute("aria-pressed") === "true", "服务商默认快捷项没有清空尺寸");
 		await begin(models[0], undefined, false);
 		await checkReady(0);
 
@@ -200,6 +227,46 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 		check(stageImages().some(image => image.naturalWidth > 0), "失败后上次生成图片被清空");
 		await begin(models[1], selected.dataset.imageSize, true, true);
 		await checkReady(1);
+		advanced.click();
+		await waitFor(() => advanced.getAttribute("aria-expanded") === "false", "高级设置无法收起");
+		check(advanced.textContent.includes("参考图默认质量"), "收起后没有显示当前质量");
+
+		const fullscreen = buttonNamed("全屏预览", main());
+		fullscreen.focus();
+		fullscreen.click();
+		const previewDialog = await waitFor(() => find("dialog:modal"), "未打开全屏预览");
+		const previewBounds = previewDialog.getBoundingClientRect();
+		check(Math.abs(previewBounds.height - innerHeight) < 2 && Math.abs(previewBounds.width - innerWidth) < 2, "全屏预览没有覆盖窗口");
+		check(previewDialog.querySelector("img").src.endsWith(previews[1]), "全屏预览没有使用当前图片");
+		buttonNamed("关闭预览", previewDialog).click();
+		await waitFor(() => !previewDialog.open && document.activeElement === fullscreen, "关闭预览后未恢复焦点");
+		find('[aria-label="全屏预览图片"]').click();
+		await waitFor(() => previewDialog.open, "点击画布图片未打开预览");
+		buttonNamed("关闭预览", previewDialog).click();
+
+		let copied;
+		const clipboard = navigator.clipboard;
+		Object.defineProperty(clipboard, "writeText", { configurable: true, value: async text => { copied = text; } });
+		try {
+			buttonNamed("复制提示词", main()).click();
+			await waitFor(() => copied === prompt, "复制提示词未写入原文");
+		} finally { delete clipboard.writeText; }
+
+		const draft = "尚未完成的新草稿";
+		setText(draft);
+		await waitFor(() => editor().value === draft, "未设置测试草稿");
+		const beforeReuse = calls.length;
+		buttonNamed("复用提示词", main()).click();
+		await waitFor(() => buttonNamed("替换提示词"), "复用提示词会无确认地覆盖草稿");
+		buttonNamed("取消").click();
+		await waitFor(() => !buttonNamed("替换提示词"), "取消后确认框未关闭");
+		check(editor().value === draft, "取消后草稿丢失");
+		buttonNamed("复用提示词", main()).click();
+		(await waitFor(() => buttonNamed("替换提示词"), "未重新显示替换确认")).click();
+		await waitFor(() => editor().value === prompt && document.activeElement === editor(), "复用提示词后未填回编辑器并聚焦");
+		check(choice().value === models[1].key && sizeInput().value === selected.dataset.imageSize && dropzone().textContent.includes("dropped.png") && calls.length === beforeReuse, "复用提示词更改了其他设置或自动发起生成");
+		buttonNamed("复用提示词", main()).click();
+		check(!buttonNamed("替换提示词"), "复用相同文本不应要求确认");
 
 		const sidebarOpen = store.getState().sidebarOpen;
 		window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true }));
@@ -209,6 +276,49 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 		store.getState().setView("imagegen");
 		await waitState("ready");
 		check(editor().value === prompt && find('img[alt="参考图预览"]'), "切回生图页后草稿或参考图丢失");
+
+		buttonNamed("4 张", main()).click();
+		await waitFor(() => name(submit()) === "生成 4 张", "未选中 4 张");
+		await begin(models[1], selected.dataset.imageSize, true, true, 4);
+		const originalInput = calls.at(-1);
+		const beforeSupplement = calls.length;
+		resolveCall(null, { ...results[0], model: originalInput.model, size: originalInput.size, edited: true });
+		await waitState("ready");
+		const summary = () => find('.fw-studio-shortfall [role="status"]')?.textContent;
+		const supplementButton = count => buttonNamed(`补生成 ${count} 张`, main());
+		const batchCount = () => find(".fw-studio-filmstrip .fw-studio-thumbnails")?.querySelectorAll("button").length;
+		await waitFor(() => summary()?.includes("请求 4 张，已收到 1 张") && supplementButton(3) && batchCount() === 1, "少返回没有显示缺少张数、补图入口或原结果");
+		check(calls.length === beforeSupplement, "少返回后未经点击自动发起补图");
+
+		// 改动表单后补图，仍必须用上一批的参数，每次请求一张。
+		setText(draft);
+		await setModel(models[0]);
+		buttonNamed("2 张", main()).click();
+		const waitForSupplementRequest = async total => {
+			await waitFor(() => calls.length === total && request, "未按顺序请求补图");
+			const payload = calls.at(-1);
+			check(payload.count === 1 && payload.model === originalInput.model && payload.prompt === originalInput.prompt && payload.size === originalInput.size && payload.quality === originalInput.quality && JSON.stringify(payload.reference) === JSON.stringify(originalInput.reference), "补图未使用原批的参数或请求了多张");
+		};
+		const startSupplement = supplementButton(3);
+		startSupplement.click();
+		startSupplement.click();
+		await waitForSupplementRequest(beforeSupplement + 1);
+		await waitState("generating");
+		check(unavailable(submit()), "补图期间仍可开始另一批");
+		resolveCall(null, results[1]);
+		await waitForSupplementRequest(beforeSupplement + 2);
+		resolveCall(new Error("模拟补图失败"));
+		await waitFor(() => summary()?.includes("已收到 2 张") && supplementButton(2) && batchCount() === 2 && find('.fw-studio-shortfall [role="alert"]')?.textContent.includes("模拟补图失败"), "补图失败后未保留已成功的图、提示原因或更新缺少张数");
+		check(calls.length === beforeSupplement + 2, "补图失败后仍继续调用服务商");
+		supplementButton(2).click();
+		await waitForSupplementRequest(beforeSupplement + 3);
+		resolveCall(null, supplements[0]);
+		await waitForSupplementRequest(beforeSupplement + 4);
+		resolveCall(null, supplements[1]);
+		await waitFor(() => !summary() && batchCount() === 4 && stage().dataset.state === "ready", "补图完成后未合并本批结果或清除少图提示");
+		check(editor().value === draft && choice().value === models[0].key, "补图不应覆盖当前表单");
+		setText(prompt);
+		await setModel(models[1]);
 
 		const studio = find(".fw-image-studio");
 		studio.style.width = "680px";
@@ -223,4 +333,4 @@ async function verifyImageStudio({ models, prompt, png, results, previews }) {
 	}
 }
 
-export const imageStudioRegression = `(${verifyImageStudio})(${JSON.stringify({ models, prompt, png: PNG, results, previews: previews.map(image => image.toString("base64")) })})`;
+export const imageStudioRegression = `(${verifyImageStudio})(${JSON.stringify({ models, prompt, png: PNG, results, supplements, previews: previews.map(image => image.toString("base64")) })})`;

@@ -486,7 +486,7 @@ const scenes = {
 	settings: [{ js: `${setView("settings")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '设置') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('设置页未加载'); })()`, wait: 180 }],
 	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
 	imagegen: [setView("imagegen")],
-	"imagegen-regression": [{ js: imageStudioRegression, wait: 120 }],
+	"imagegen-regression": [`document.documentElement.dataset.theme = "light"`, { js: imageStudioRegression, wait: 120 }],
 	"imagegen-regression-dark": [`document.documentElement.dataset.theme = "dark"`, { js: imageStudioRegression, wait: 120 }],
 	gallery: [setView("gallery")],
 	"gallery-populated": [setView("gallery")],
@@ -506,7 +506,8 @@ for (const [name, steps] of selectedScenes) {
 		if (isRemoteScene) {
 			writeFileSync(join(temp, "data", "hosts.json"), JSON.stringify({ version: 1, hosts: remoteHosts }));
 		}
-		if (name.startsWith("imagegen-regression") || name === "gallery-populated" || name === "gallery-regression") seedImageStudioCache(join(temp, "agent"));
+		if (name.startsWith("imagegen-regression")) seedImageStudioCache(join(temp, "agent"), true);
+		if (name === "gallery-populated" || name === "gallery-regression") seedImageStudioCache(join(temp, "agent"));
 		if (name === "settings-image-only") {
 			const endpoint = { api: "openai-responses", baseUrl: "https://example.invalid/v1", apiKey: "example-only", models: [], imageModels: [{ id: "image-example", name: "图片生成示例" }] };
 			writeFileSync(join(temp, "agent", "models.json"), JSON.stringify({ providers: { "image-demo": endpoint, "paused-demo": { ...endpoint, imageEnabled: false } } }));
@@ -526,7 +527,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

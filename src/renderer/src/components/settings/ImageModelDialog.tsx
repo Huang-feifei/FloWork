@@ -6,6 +6,7 @@
  * 不在这里写死。保存后写入 models.json 里该供应商的 imageModels。
  */
 import { useState } from "react";
+import { COMMON_IMAGE_SIZES } from "@shared/image-size";
 import { Button, Field, Input, Modal, Select, TextArea, Toggle } from "../ui";
 
 export interface ImageModelDraft {
@@ -22,7 +23,7 @@ export interface ImageModelDraft {
 }
 
 /** 常见的尺寸预设，点一下加入/移出 */
-export const SIZE_PRESETS = ["1024x1024", "1536x1024", "1024x1536", "512x512"];
+export const SIZE_PRESETS = [...COMMON_IMAGE_SIZES.map(({ value }) => value), "512x512"];
 
 export function emptyImageModel(id = ""): ImageModelDraft {
 	return { id, name: "", sizes: [], edits: true, price: "", advanced: "" };
