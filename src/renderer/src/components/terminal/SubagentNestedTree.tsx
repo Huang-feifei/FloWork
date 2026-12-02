@@ -8,7 +8,7 @@ import { Spinner } from "./Spinner";
 import { formatMs } from "./ExecutionTree";
 
 type DisplayStatus = SubagentTaskStatus | "unconfirmed";
-const STATUS: Record<DisplayStatus, { label: string; tone: string }> = {
+export const SUBAGENT_STATUS: Record<DisplayStatus, { label: string; tone: string }> = {
 	queued: { label: "排队中", tone: "text-muted" },
 	running: { label: "运行中", tone: "text-warn" },
 	stopping: { label: "正在停止", tone: "text-warn" },
@@ -18,7 +18,12 @@ const STATUS: Record<DisplayStatus, { label: string; tone: string }> = {
 	unconfirmed: { label: "状态未确认", tone: "text-muted" },
 };
 
-function taskStatus(result: SubagentResult, live: boolean): DisplayStatus {
+export function getSubagentDetails(value: unknown): SubagentDetails | undefined {
+	return value && typeof value === "object" && "results" in value && Array.isArray(value.results)
+		? value as SubagentDetails : undefined;
+}
+
+export function getSubagentStatus(result: SubagentResult, live: boolean): DisplayStatus {
 	const status = result.status ?? (result.aborted ? "stopped" : result.error ? "error" : "done");
 	// 父工具已结束但只有进度快照时，不能声称底层工具已退出，也不能用旧卡片控制新任务。
 	return !live && (status === "running" || status === "queued" || status === "stopping") ? "unconfirmed" : status;
@@ -44,7 +49,7 @@ const SubagentCard = memo(function SubagentCard({ result, index, total, live, on
 	const [expanded, setExpanded] = useState(true);
 	const [requested, setRequested] = useState(false);
 	const [copied, setCopied] = useState(false);
-	const actualStatus = taskStatus(result, live);
+	const actualStatus = getSubagentStatus(result, live);
 	const status = requested && (actualStatus === "running" || actualStatus === "queued") ? "stopping" : actualStatus;
 	const busy = status === "running" || status === "stopping";
 	const stoppable = live && onStop && result.taskId && (status === "queued" || status === "running" || status === "stopping");
@@ -68,7 +73,7 @@ const SubagentCard = memo(function SubagentCard({ result, index, total, live, on
 			<button type="button" aria-expanded={expanded} onClick={() => setExpanded(!expanded)} className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-panel-2">
 				{busy ? <Spinner className="size-3.5 shrink-0 text-warn" /> : <Icon name="bot" className="size-3.5 shrink-0 text-accent" />}
 				<span className="min-w-0 flex-1 truncate font-mono font-semibold text-fg" title={result.agent}>{result.step ? `#${result.step} ` : total > 1 ? `#${index + 1} ` : ""}{result.agent}</span>
-				<span className={`shrink-0 text-[10.5px] ${STATUS[status].tone}`}>{STATUS[status].label}</span>
+				<span className={`shrink-0 text-[10.5px] ${SUBAGENT_STATUS[status].tone}`}>{SUBAGENT_STATUS[status].label}</span>
 				<span className="text-muted">{expanded ? "▴" : "▾"}</span>
 			</button>
 			{stoppable && <button type="button" disabled={status === "stopping"} onClick={() => void stop()} aria-label={`停止子任务 ${index + 1} ${result.agent}`}
@@ -103,12 +108,16 @@ const SubagentCard = memo(function SubagentCard({ result, index, total, live, on
 	</div>;
 });
 
-export const SubagentNestedTree = memo(function SubagentNestedTree({ details, live = false }: { details: SubagentDetails; live?: boolean }) {
+export const SubagentNestedTree = memo(function SubagentNestedTree({ details, live = false, taskIndex }: {
+	details: SubagentDetails;
+	live?: boolean;
+	taskIndex?: number;
+}) {
 	const handleId = useApp((s) => s.handleId);
 	const [stoppingAll, setStoppingAll] = useState(false);
 	const results = details.results ?? [];
 	if (results.length === 0) return null;
-	const statuses = results.map((result) => taskStatus(result, live));
+	const statuses = results.map((result) => getSubagentStatus(result, live));
 	const active = statuses.some((status) => status === "queued" || status === "running" || status === "stopping");
 	const canStop = live && !!handleId && !!details.runId && active;
 	const allStopping = active && !statuses.some((status) => status === "queued" || status === "running");
@@ -116,7 +125,7 @@ export const SubagentNestedTree = memo(function SubagentNestedTree({ details, li
 	const mode = details.mode === "parallel" ? "并行" : details.mode === "chain" ? "链式串行" : "单任务";
 
 	async function requestStop(taskId?: string): Promise<boolean> {
-		if (!handleId || !details.runId || !live) return false;
+		if (!handleId || !details.runId || !live || useApp.getState().handleId !== handleId) return false;
 		try {
 			const response = await api.session(handleId, { type: "stop_subagent", runId: details.runId, taskId });
 			if (!response.accepted) useApp.getState().pushNotice("info", "该子代理任务已结束或停止，不需要重复操作");
@@ -141,6 +150,7 @@ export const SubagentNestedTree = memo(function SubagentNestedTree({ details, li
 			</button>}
 		</div>
 		{canStop && (stoppingAll || allStopping) && <p role="status" className="text-[11px] leading-5 text-muted">已发出停止请求，正在等待执行中的工具退出。已完成的操作不会回滚。</p>}
-		<div className="space-y-2">{results.map((result, index) => <SubagentCard key={result.taskId ?? `${result.agent}-${index}`} result={result} index={index} total={results.length} live={live} onStop={canStop ? requestStop : undefined} />)}</div>
+		<div className="space-y-2">{results.map((result, index) => (taskIndex === undefined || index === taskIndex)
+			&& <SubagentCard key={result.taskId ?? `${result.agent}-${index}`} result={result} index={index} total={results.length} live={live} onStop={canStop ? requestStop : undefined} />)}</div>
 	</div>;
 });

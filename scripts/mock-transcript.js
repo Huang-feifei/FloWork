@@ -47,6 +47,7 @@
 				streaming: null,
 				toolArgsText: {},
 				toolRuns: {},
+				subagentCallIds: [],
 				isRunning: true,
 				models: [],
 				connecting: false,

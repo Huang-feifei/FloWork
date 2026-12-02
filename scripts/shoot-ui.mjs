@@ -14,6 +14,7 @@ import { root } from "./runtime.mjs";
 import { imageStudioRegression, seedImageStudioCache } from "./image-studio-fixtures.mjs";
 import { imageLibraryRegression } from "./image-library-fixtures.mjs";
 import { projectMemoryRegression } from "./project-memory-fixtures.mjs";
+import { subagentDockRegression } from "./subagent-dock-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
 const prefix = process.argv[3] ?? "ui";
@@ -452,6 +453,7 @@ const scenes = {
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
 	"tools-menu-dark": [mock, `window.__floworkStore.getState().setRightPanel('files'); document.documentElement.dataset.theme = 'dark'`, { js: `document.querySelector('.fw-inspector-trigger').click()`, wait: 80 }],
 	"composer-running-dark": [mock, showSessionFiles, modelExamples, `document.documentElement.dataset.theme = "dark"`, { js: verifyComposerLayout, wait: 100 }],
+	"subagent-dock": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: subagentDockRegression, wait: 180 }],
 	"app-update": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`,
 		{ appUpdate: { phase: "downloading", version: "1.1.10", downloaded: 45, total: 100 }, wait: 100 },
 		{ js: verifyUpdateDownload, wait: 100 }, { js: `document.querySelector('.fw-update-trigger').click()`, wait: 80 }, { js: verifyUpdateProgress, wait: 80 },
@@ -527,7 +529,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

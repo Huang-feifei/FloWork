@@ -22,7 +22,7 @@ globalThis.window = { floworkTransport: {
 try {
 	const bundle = join(work, "store.mjs");
 	await build({
-		stdin: { contents: 'export { useApp } from "./src/renderer/src/store.ts"; export { emptySlice, pickSlice } from "./src/renderer/src/session-slice.ts";', resolveDir: root },
+		stdin: { contents: 'export { useApp } from "./src/renderer/src/store.ts"; export { emptySlice, pickSlice, reduceEvent } from "./src/renderer/src/session-slice.ts";', resolveDir: root },
 		bundle: true, platform: "node", format: "esm", packages: "external", outfile: bundle, logLevel: "silent",
 		tsconfig: join(root, "tsconfig.renderer.json"), define: { "import.meta.env.DEV": "false" },
 		plugins: [{ name: "ui-effects", setup(b) {
@@ -37,7 +37,7 @@ try {
 			b.onLoad({ filter: /.*/, namespace: "stub" }, (a) => ({ contents: stubs[a.path] }));
 		} }],
 	});
-	const { useApp: store, emptySlice, pickSlice } = await import(pathToFileURL(bundle).href);
+	const { useApp: store, emptySlice, pickSlice, reduceEvent } = await import(pathToFileURL(bundle).href);
 	const state = (id) => ({ sessionId: id, sessionFile: `/${id}.jsonl`, cwd: "/project", thinkingLevel: "off" });
 	const setup = () => {
 		requests.length = 0;
@@ -97,6 +97,27 @@ try {
 	store.getState().activateSession("A");
 	assert.equal(store.getState().draft.text, "queued for A", "切回原标签后恢复取回的消息，不丢失");
 	assert.equal(store.getState().draft.images.length, 1);
+	// 子代理标签跟随会话和轮次，不受普通工具更新影响；结算后仍能查看本轮结果。
+	setup();
+	const reduce = (event) => store.setState((s) => reduceEvent(s, event) ?? {});
+	reduce({ type: "agent_start" });
+	reduce({ type: "tool_execution_start", toolCallId: "read-a", toolName: "read", args: {} });
+	assert.deepEqual(store.getState().subagentCallIds, []);
+	const subagentStart = { type: "tool_execution_start", toolCallId: "sub-a", toolName: "subagent", args: {} };
+	reduce(subagentStart);
+	reduce(subagentStart);
+	assert.deepEqual(store.getState().subagentCallIds, ["sub-a"]);
+	switchToB();
+	assert.deepEqual(store.getState().subagentCallIds, []);
+	assert.deepEqual(store.getState().background.A.subagentCallIds, ["sub-a"]);
+	store.getState().activateSession("A");
+	reduce({ type: "tool_execution_end", toolCallId: "sub-a", toolName: "subagent", isError: false, result: { content: [] } });
+	reduce({ type: "agent_settled", aborted: false });
+	assert.deepEqual(store.getState().subagentCallIds, ["sub-a"]);
+	reduce({ type: "agent_start" });
+	assert.deepEqual(store.getState().subagentCallIds, []);
+	assert.equal(store.getState().toolRuns["sub-a"].status, "done");
+
 	// 批量删除：一次确认、路径去重、打开与历史会话统一处理。
 	const tick = () => new Promise((resolve) => setImmediate(resolve));
 	const takeMethod = (method) => {

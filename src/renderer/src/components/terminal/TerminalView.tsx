@@ -17,6 +17,7 @@ import { PlanBoard } from "./PlanBoard";
 import { SlashMenu, useSlashMenu } from "./SlashMenu";
 import { MentionMenu, useMentionMenu, type MentionItem } from "./MentionMenu";
 import { Transcript } from "./Transcript";
+import { SubagentDock } from "./SubagentDock";
 import { TrustBanner } from "./TrustBanner";
 import { FilePreview } from "../panels/FilePreview";
 import { RightPanel, useChangedCount } from "../panels/RightPanel";
@@ -789,6 +790,7 @@ export function TerminalView() {
 							<ExtWidgets placement="aboveEditor" />
 							<DecisionDock />
 							<QueueList />
+							<SubagentDock key={handleId} />
 							<PromptInput />
 							<div className="fw-composer-hints"><span>用 <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 使用命令</span><span><kbd>Enter</kbd> 发送 · <kbd>Shift Enter</kbd> 换行</span></div>
 							<ExtWidgets placement="belowEditor" />

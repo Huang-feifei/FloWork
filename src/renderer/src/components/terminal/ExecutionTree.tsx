@@ -20,8 +20,7 @@ import { Icon, type IconName } from "../Icon";
 import { ImageThumb } from "./ImageThumb";
 import { Spinner } from "./Spinner";
 import { DiffView } from "./ToolBlock";
-import { SubagentNestedTree } from "./SubagentNestedTree";
-import type { SubagentDetails } from "@shared/protocol";
+import { getSubagentDetails, SubagentNestedTree } from "./SubagentNestedTree";
 
 function toolIcon(toolName: string): IconName {
 	switch (toolName) {
@@ -130,11 +129,7 @@ const ToolStepNode = memo(function ToolStepNode({
 	const filePath = typeof call.arguments.path === "string" ? call.arguments.path : typeof call.arguments.file_path === "string" ? call.arguments.file_path : undefined;
 
 	const details = final?.details ?? (run?.partialResult as { details?: unknown } | undefined)?.details;
-	const subagentDetails = call.name === "subagent" && details && typeof details === "object" && "results" in details
-		? details as SubagentDetails : undefined;
-	useEffect(() => {
-		if (call.name === "subagent" && status === "running") setExpanded(true);
-	}, [call.id, call.name, status]);
+	const subagentDetails = call.name === "subagent" ? getSubagentDetails(details) : undefined;
 
 	const hasOutput = lines.length > 0 || !!diff || images.length > 0 || !!subagentDetails;
 	const icon = toolIcon(call.name);
@@ -234,7 +229,7 @@ const ToolStepNode = memo(function ToolStepNode({
 				{expanded && hasOutput && (
 					<div className="mt-1.5 ml-1 rounded-lg border border-border/60 bg-pre-bg/60 p-2.5">
 						{subagentDetails ? (
-							<SubagentNestedTree key={subagentDetails.runId ?? call.id} details={subagentDetails} live={status === "running"} />
+							<SubagentNestedTree key={subagentDetails.runId ?? call.id} details={subagentDetails} live={status === "running" && isRunning} />
 						) : (
 							<>
 								<div className="mb-1 flex items-center justify-between text-[11px] text-faint">

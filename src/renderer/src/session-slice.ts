@@ -43,6 +43,8 @@ export interface SessionSlice {
 	/** 工具调用参数的原始 JSON 增量（流式期间） */
 	toolArgsText: Record<string, string>;
 	toolRuns: Record<string, ToolRun>;
+	/** 当前轮次启动的子代理工具调用；上一轮的结果仍留在会话记录。 */
+	subagentCallIds: string[];
 	isRunning: boolean;
 	models: ModelInfo[];
 	connecting: boolean;
@@ -80,6 +82,7 @@ export const SLICE_KEYS = [
 	"streaming",
 	"toolArgsText",
 	"toolRuns",
+	"subagentCallIds",
 	"isRunning",
 	"models",
 	"connecting",
@@ -102,6 +105,7 @@ export function emptySlice(cwd: string | null = null): SessionSlice {
 		streaming: null,
 		toolArgsText: {},
 		toolRuns: {},
+		subagentCallIds: [],
 		isRunning: false,
 		models: [],
 		connecting: false,
@@ -126,7 +130,7 @@ export function pickSlice(source: SessionSlice): SessionSlice {
 export function reduceEvent(s: SessionSlice, event: SessionEvent): Partial<SessionSlice> | null {
 	switch (event.type) {
 		case "agent_start":
-			return { isRunning: true };
+			return { isRunning: true, subagentCallIds: [] };
 		case "agent_settled":
 			return { isRunning: false, pendingApprovals: [] };
 		case "message_start":
@@ -166,6 +170,9 @@ export function reduceEvent(s: SessionSlice, event: SessionEvent): Partial<Sessi
 		case "tool_execution_start":
 			return {
 				toolRuns: { ...s.toolRuns, [event.toolCallId]: { status: "running", toolName: event.toolName, args: event.args } },
+				...(event.toolName === "subagent" && !s.subagentCallIds.includes(event.toolCallId)
+					? { subagentCallIds: [...s.subagentCallIds, event.toolCallId] }
+					: {}),
 			};
 		case "tool_execution_update": {
 			const run = s.toolRuns[event.toolCallId];

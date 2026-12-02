@@ -593,6 +593,7 @@ export const useApp = create<AppState>()((set, get) => {
 			streaming: null,
 			toolArgsText: {},
 			toolRuns: {},
+			subagentCallIds: [],
 			pendingApprovals: [],
 		} : null);
 		if (handleId === get().handleId && get().railVisible) void get().loadTree();
