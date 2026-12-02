@@ -6,7 +6,8 @@
  * - 展开状态：优美的垂直树形导轨线，每个步骤具备专属语义图标、状态徽标、耗时统计与可展开的输出结果；
  * - 快捷操作：支持一键复制命令/输出、文件即时预览、智能耗时格式化（ms/s）。
  */
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import type { ImageAttachment } from "@shared/protocol";
 import type {
 	ExecutionStep,
@@ -166,7 +167,7 @@ const ToolStepNode = memo(function ToolStepNode({
 				<div
 					onClick={() => hasOutput && setExpanded(!expanded)}
 					onKeyDown={(e) => {
-						if (hasOutput && (e.key === "Enter" || e.key === " ")) {
+						if (hasOutput && e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 							e.preventDefault();
 							setExpanded(!expanded);
 						}
@@ -335,97 +336,54 @@ export const ExecutionTree = memo(function ExecutionTree({
 }) {
 	const [open, setOpen] = useState(!folded);
 	const [allDetailsExpanded, setAllDetailsExpanded] = useState<boolean | undefined>(undefined);
-	const isRunning = useApp((s) => s.isRunning);
+	const detailsId = useId();
+	const steps = group.steps;
+	const toolSteps = steps.filter((step): step is ToolExecutionStep => step.kind === "tool");
+	const { live, awaiting, failed } = useApp(useShallow((s) => {
+		let live = s.isRunning && !!group.live;
+		let awaiting = false;
+		let failed = 0;
+		for (const step of toolSteps) {
+			const id = step.toolCall.id;
+			const run = s.toolRuns[id];
+			if (run?.status === "error" || step.toolResult?.isError) failed++;
+			if (s.isRunning && run?.status === "running") live = true;
+			if (s.pendingApprovals.some((approval) => approval.toolCallId === id)) awaiting = true;
+		}
+		return { live, awaiting, failed };
+	}));
 
 	useEffect(() => {
 		setOpen(!folded);
 	}, [folded]);
 
-	const steps = group.steps;
 	if (steps.length === 0) return null;
-
-	const thinkingSteps = steps.filter((s): s is ThinkingExecutionStep => s.kind === "thinking");
-	const toolSteps = steps.filter((s): s is ToolExecutionStep => s.kind === "tool");
-
-	const totalThinkingChars = thinkingSteps.reduce((sum, s) => sum + (s.thinkingText?.trim().length ?? 0), 0);
-	const toolNames = [...new Set(toolSteps.map((s) => s.toolCall?.name).filter(Boolean))];
-
-	const isLive = group.live || (isRunning && steps.some((s) => s.live));
-
-	const summaryItems: string[] = [];
-	if (toolSteps.length > 0) {
-		summaryItems.push(`${toolSteps.length} 个步骤（${toolNames.join("、")}）`);
-	}
-	if (totalThinkingChars > 0) {
-		summaryItems.push(`思考 ${totalThinkingChars} 字`);
-	}
+	const title = toolSteps.length ? "执行过程" : live ? "正在思考" : "思考过程";
+	const status = awaiting ? "待确认" : live && toolSteps.length > 0 ? "运行中" : undefined;
 
 	return (
-		<div className={`overflow-hidden rounded-md border ${open ? "border-border" : "border-transparent"}`}>
-			<div
-				onClick={() => setOpen(!open)}
-				onKeyDown={(e) => {
-					if (e.key === "Enter" || e.key === " ") {
-						e.preventDefault();
-						setOpen(!open);
-					}
-				}}
-				tabIndex={0}
-				className="flex min-h-8 cursor-pointer items-center gap-2.5 px-2 py-1 select-none hover:bg-panel-2/60"
-			>
-				{/* 状态徽章 */}
-				<div className="flex shrink-0 items-center gap-1.5">
-					{isLive ? (
-						<Spinner className="size-3.5 text-warn" />
-					) : (
-						<Icon name="list-tree" className="size-3.5 text-muted" />
-					)}
-					<span className="font-medium text-[12.5px] text-muted">
-						{isLive ? "正在执行任务…" : "任务执行进度树"}
-					</span>
-				</div>
-
-				<div className="truncate text-[12px] text-muted">
-					{summaryItems.join(" · ")}
-				</div>
-
-				<div className="ml-auto flex shrink-0 items-center gap-2 text-[12px] whitespace-nowrap text-muted">
-					{open && (
-						<button
-							type="button"
-							onClick={(e) => {
-								e.stopPropagation();
-								setAllDetailsExpanded(!allDetailsExpanded);
-							}}
-							title={allDetailsExpanded ? "折叠所有步骤输出" : "展开所有步骤输出"}
-							className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-panel-2 hover:text-fg"
-						>
-							{allDetailsExpanded ? "折叠详情" : "展开详情"}
-						</button>
-					)}
-					{onOpenPanel && (
-						<button
-							type="button"
-							onClick={(e) => {
-								e.stopPropagation();
-								onOpenPanel();
-							}}
-							title="在右侧面板全屏查看执行树"
-							className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-panel-2 hover:text-fg"
-						>
-							在侧栏查看
-						</button>
-					)}
-					<span className="flex items-center gap-1 font-mono text-[11.5px] text-muted">
-						{open ? "收起" : "展开"}
-						<Icon name={open ? "chevron-up" : "chevron-down"} className="size-3" />
-					</span>
-				</div>
+		<div className="fw-chat-process" data-expanded={open}>
+			<div className="fw-chat-process-summary">
+				<button type="button" className="fw-chat-process-toggle" aria-expanded={open} aria-controls={open ? detailsId : undefined} onClick={() => setOpen(!open)}>
+					{live && !awaiting ? <Spinner className="size-3.5 shrink-0 text-warn" /> : <Icon name="list-tree" className="size-3.5 shrink-0" />}
+					<span className="fw-chat-process-title">{title}</span>
+					{toolSteps.length > 0 && <span className="fw-chat-process-count">{toolSteps.length} 步</span>}
+					{status && <span className="fw-chat-process-state text-warn">{status}</span>}
+					{failed > 0 && <span className="fw-chat-process-state text-err">{failed} 步失败</span>}
+					<Icon name={open ? "chevron-up" : "chevron-down"} className="size-3.5 shrink-0" />
+				</button>
+				{onOpenPanel && <button type="button" className="fw-chat-process-side" title="在右侧面板查看执行树" aria-label="在右侧面板查看执行树" onClick={onOpenPanel}>
+					<Icon name="panel-right" className="size-3.5" />
+				</button>}
 			</div>
 
-			{/* 展开的树形时间线 */}
 			{open && (
-				<div className="border-t border-border/50 bg-panel-1/30 px-4 pt-3 pb-1">
+				<div id={detailsId} className="fw-chat-process-details">
+					<div className="mb-1 flex justify-end">
+						<button type="button" onClick={() => setAllDetailsExpanded(!allDetailsExpanded)} className="rounded px-1.5 py-0.5 text-[11px] text-muted hover:bg-panel-2 hover:text-fg">
+							{allDetailsExpanded ? "折叠所有输出" : "展开所有输出"}
+						</button>
+					</div>
 					{steps.map((step: ExecutionStep, index: number) => {
 						const isLast = index === steps.length - 1;
 						if (step.kind === "thinking") {

@@ -146,7 +146,7 @@ interface AppState extends SessionSlice {
 	lastRightPanel: RightPanel;
 	/** 会话树窄轨是否显示（贴会话区右缘） */
 	railVisible: boolean;
-	/** 会话记录里历史轮次的「思考 + 工具调用」是否折叠成一行（运行中的一轮始终展开） */
+	/** 会话记录里的「思考 + 工具调用」是否默认折叠成摘要 */
 	foldProcess: boolean;
 	/** 左侧项目栏是否展开（Ctrl+B） */
 	sidebarOpen: boolean;

@@ -2,7 +2,6 @@
 .fw-session-workbench {
 	--fw-session-gutter: clamp(16px, 4cqi, 48px);
 	--fw-session-measure: 860px;
-	--fw-log-gutter: 76px;
 }
 
 .fw-session-workbench .fw-session-toolbar {
@@ -178,18 +177,59 @@
 	.fw-session-starters { margin-block: 16px; }
 }
 
-.fw-transcript { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
-.fw-transcript-turn { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.fw-transcript-turn + .fw-transcript-turn { border-block-start: 1px solid var(--color-border); padding-block-start: 18px; }
-.fw-log-row { display: grid; grid-template-columns: var(--fw-log-gutter) minmax(0, 1fr); align-items: start; gap: 15px; }
-.fw-log-events, .fw-session-workbench .fw-chat-request { grid-column: 2; }
-.fw-log-label { padding-block: 5px; }
-.fw-log-time { color: var(--color-muted); font: 11px/1.5 var(--font-mono); font-variant-numeric: tabular-nums; }
-.fw-transcript-speaker { color: var(--color-muted); font-size: 12px; font-weight: 670; white-space: nowrap; }
-.fw-log-assistant .fw-transcript-speaker { color: var(--fw-signal); }
-.fw-session-workbench .fw-chat-request { padding: 7px 11px; border: 0; border-inline-start: 2px solid var(--fw-ink-button); border-radius: 0 5px 5px 0; background: var(--color-term); }
-.fw-transcript-turn > :last-child:not(.fw-log-row) { margin-inline-start: calc(var(--fw-log-gutter) + 15px); }
-.fw-transcript-answer { color: var(--color-fg); font-size: 14.5px; line-height: 1.75; overflow-wrap: anywhere; }
+.fw-transcript { display: flex; min-width: 0; flex-direction: column; gap: 32px; }
+.fw-transcript-turn { display: flex; min-width: 0; flex-direction: column; gap: 18px; }
+.fw-chat-user { display: grid; min-width: 0; width: fit-content; max-width: min(76%, 660px); justify-items: end; align-self: flex-end; gap: 5px; }
+.fw-chat-byline { display: flex; align-items: baseline; gap: 7px; padding-inline: 4px; color: var(--color-muted); font-size: 11.5px; }
+.fw-chat-byline time { color: var(--color-faint); font-variant-numeric: tabular-nums; }
+.fw-chat-request {
+	display: grid;
+	width: 100%;
+	min-width: 0;
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	padding: 9px 14px;
+	border: 1px solid color-mix(in srgb, var(--fw-ink-button) 18%, var(--color-border));
+	border-radius: 14px 14px 5px 14px;
+	background: color-mix(in srgb, var(--fw-ink-button) 8%, var(--color-term));
+	font-size: 14px;
+	line-height: 1.65;
+	overflow-wrap: anywhere;
+}
+.fw-chat-request-text { white-space: pre-wrap; }
+.fw-chat-author { display: flex; align-items: center; gap: 7px; margin-bottom: 9px; font-size: 12px; font-weight: 650; }
+.fw-chat-author > span { display: grid; width: 23px; height: 23px; flex: none; place-items: center; border-radius: 6px; background: color-mix(in srgb, var(--fw-ink-button) 11%, var(--color-bg)); color: var(--fw-signal); }
+.fw-chat-response { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
+.fw-transcript-answer { min-width: 0; color: var(--color-fg); font-size: 14.5px; line-height: 1.8; overflow-wrap: anywhere; }
+.fw-transcript-answer .term-md :is(h1, h2, h3, h4)::before { content: none; }
+.fw-transcript-answer .term-md h1 { font-size: 1.28em; }
+.fw-transcript-answer .term-md h2 { font-size: 1.15em; }
+.fw-transcript-answer .term-md :is(h1, h2, h3, h4) { line-height: 1.4; }
+.fw-transcript-answer .term-md p { margin-bottom: .75em; }
+.fw-transcript-answer .term-md p:last-child { margin-bottom: 0; }
+.fw-transcript-answer .term-md ul { list-style: disc; }
+.fw-transcript-answer .term-md ul > li::before { content: none; }
+.fw-transcript-answer .term-md li::marker { color: var(--color-muted); }
+.fw-transcript-answer .term-md table { display: block; max-width: 100%; overflow-x: auto; }
+.fw-chat-outcome { display: flex; width: fit-content; max-width: 100%; align-items: flex-start; gap: 7px; padding: 5px 8px; border-radius: 6px; background: var(--color-panel-2); color: var(--color-muted); font-size: 12px; line-height: 1.55; }
+.fw-chat-outcome[data-tone="error"] { background: var(--color-err-soft); color: var(--color-err); }
+.fw-chat-process { width: fit-content; min-width: 0; max-width: 100%; border-radius: 7px; color: var(--color-muted); }
+.fw-chat-process[data-expanded="true"] { width: 100%; }
+.fw-chat-process-summary { display: flex; max-width: 100%; align-items: center; gap: 2px; }
+.fw-chat-process-toggle, .fw-chat-process-side, .fw-chat-file-changes > summary { display: flex; min-height: 28px; align-items: center; gap: 6px; padding: 4px 7px; border-radius: 6px; color: var(--color-muted); font-size: 11.5px; }
+.fw-chat-process-toggle { min-width: 0; flex-wrap: wrap; text-align: start; }
+.fw-chat-process-side { flex: none; }
+.fw-chat-process-toggle:hover, .fw-chat-process-side:hover, .fw-chat-file-changes > summary:hover { background: var(--color-panel-2); color: var(--color-fg); }
+.fw-chat-process-toggle:focus-visible, .fw-chat-process-side:focus-visible, .fw-chat-file-changes > summary:focus-visible { outline: 2px solid var(--fw-ink-button); outline-offset: 1px; }
+.fw-chat-process-title { color: var(--color-fg); font-weight: 550; }
+.fw-chat-process-count { color: var(--color-faint); white-space: nowrap; }
+.fw-chat-process-state { white-space: nowrap; }
+.fw-chat-process-details { margin-top: 4px; padding: 7px clamp(6px, 1.8cqi, 14px) 0; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-term); }
+.fw-chat-footer { display: grid; min-width: 0; gap: 4px; margin-top: -10px; }
+.fw-chat-file-changes { width: fit-content; min-width: 0; max-width: 100%; border: 1px solid var(--color-border); border-radius: 7px; }
+.fw-chat-file-changes > summary { list-style: none; cursor: pointer; }
+.fw-chat-file-changes[open] { width: 100%; }
+.fw-chat-file-changes[open] .fw-chat-file-chevron { rotate: 180deg; }
 .fw-transcript-history { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 12px; color: var(--color-muted); font-size: 12px; }
 
 .fw-console-header {
@@ -223,8 +263,8 @@
 }
 
 @container (max-width: 520px) {
-	.fw-log-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
-	.fw-log-events, .fw-session-workbench .fw-chat-request { grid-column: 1; }
-	.fw-log-label { display: flex; align-items: center; gap: 7px; padding-block: 0; }
-	.fw-transcript-turn > :last-child:not(.fw-log-row) { margin-inline-start: 0; }
+	.fw-transcript { gap: 24px; }
+	.fw-transcript-turn { gap: 14px; }
+	.fw-chat-user { max-width: 90%; }
+	.fw-chat-footer { margin-top: -6px; }
 }

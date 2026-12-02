@@ -47,13 +47,13 @@ export function TurnFooter({
 	};
 
 	const btn =
-		"rounded-md p-1 text-muted hover:bg-panel-2 hover:text-fg disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-muted";
+		"grid size-6 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary disabled:cursor-default disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-muted";
 
 	return (
-		<div className="mt-2">
+		<div className="fw-chat-footer">
 			{changed.length > 0 && (
-				<div className="mb-2 overflow-hidden rounded-lg border border-border">
-					<div className="bg-term-bar px-3 py-2 text-[12px] text-muted">本轮修改 · {changed.length} 个文件</div>
+				<details className="fw-chat-file-changes">
+					<summary><Icon name="git-compare" className="size-3.5 shrink-0" />本轮修改 · {changed.length} 个文件<Icon name="chevron-down" className="fw-chat-file-chevron size-3.5 shrink-0" /></summary>
 					{changed.map((f) => {
 						const inside = isInsideWorkspace(f.path);
 						const name = f.path.split("/").pop() ?? f.path;
@@ -76,9 +76,9 @@ export function TurnFooter({
 							</button>
 						);
 					})}
-				</div>
+				</details>
 			)}
-			<div className="flex items-center gap-1 text-[12px] text-muted">
+			<div className="flex flex-wrap items-center gap-1 text-[11.5px] text-muted">
 				<span className="px-1 tabular-nums" title="本轮耗时">
 					{duration}
 				</span>

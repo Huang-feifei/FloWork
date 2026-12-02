@@ -135,28 +135,24 @@ export function buildTurnFlowBlocks(
 						flushExecution();
 						blocks.push({
 							type: "text",
-							id: msg.entryId ?? `text-${i}-${bIdx}`,
+							id: `text-${msg.entryId ?? i}-${bIdx}`,
 							text: block.text,
-							stopReason: msg.stopReason,
-							errorMessage: msg.errorMessage,
+							stopReason: msg.stopReason === "error" || msg.stopReason === "aborted" ? undefined : msg.stopReason,
 						});
 					}
 				}
 			}
 
-			// 如果这条 assistant 消息带错误或异常终止，且最后不是文本块，挂出错误提示
+			// 每条异常终止独立显示一次，不被上一条正文隐藏，也不在多段正文里重复。
 			if (msg.stopReason === "error" || msg.stopReason === "aborted") {
-				const last = blocks[blocks.length - 1];
-				if (!last || last.type !== "text") {
-					flushExecution();
-					blocks.push({
-						type: "text",
-						id: `stop-${i}`,
-						text: "",
-						stopReason: msg.stopReason,
-						errorMessage: msg.errorMessage,
-					});
-				}
+				flushExecution();
+				blocks.push({
+					type: "text",
+					id: `stop-${msg.entryId ?? i}`,
+					text: "",
+					stopReason: msg.stopReason,
+					errorMessage: msg.errorMessage,
+				});
 			}
 		}
 	}

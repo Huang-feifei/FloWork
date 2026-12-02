@@ -1,19 +1,12 @@
-/**
- * 终端风格的会话记录：
- * 区分用户输入、助手回复与任务执行进度树（聚合思考与工具调用）。
- *
- * 彻底重构了历史轮次与运行中过程的展示：
- * - 连续的思考与工具调用聚合为单个结构化的「任务执行进度树」，去除了零碎割裂的黑胶囊与悬空圆点；
- * - 折叠状态为精致的单行状态栏，展开状态为优雅的树状导轨线；
- * - 支持一键跳转右侧面板查看全景执行树。
- */
+/** 会话正文：右侧用户消息、左侧助手回复，以及随轮次展开的执行过程。 */
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ChatMessage, ContentBlock, ImageAttachment } from "@shared/protocol";
 import { parseSkillInvocation } from "@shared/skill-text";
-import { buildTurns, turnChangedFiles, turnKey, type Turn } from "../../lib/session-turns";
+import { buildTurns, turnChangedFiles, turnKey } from "../../lib/session-turns";
 import { buildTurnFlowBlocks, type ToolResultMap, type TurnContentBlock } from "../../lib/session-flow";
 import type { SessionFile } from "../../lib/session-files";
 import { useApp } from "../../store";
+import { Icon } from "../Icon";
 import { ExecutionTree } from "./ExecutionTree";
 import { ImageThumb } from "./ImageThumb";
 import { Markdown } from "./Markdown";
@@ -41,15 +34,15 @@ function UserLine({ message }: { message: Extract<ChatMessage, { role: "user" }>
 	const skill = parseSkillInvocation(text);
 	const time = new Date(message.timestamp);
 	return (
-		<div className="fw-log-row">
-			<div className="fw-log-label">
-				<p className="fw-transcript-speaker">你的任务</p>
-				{Number.isFinite(time.getTime()) && <time className="fw-log-time" dateTime={time.toISOString()} title={time.toLocaleString()}>{turnClock.format(time)}</time>}
+		<div className="fw-chat-user" role="group" aria-label="你发送的消息">
+			<div className="fw-chat-byline">
+				<span>你</span>
+				{Number.isFinite(time.getTime()) && <time dateTime={time.toISOString()} title={time.toLocaleString()}>{turnClock.format(time)}</time>}
 			</div>
 			<div className="fw-chat-request">
-				{skill ? <SkillInvocation skill={skill} /> : <div className="text-[14.5px] leading-relaxed break-words whitespace-pre-wrap">{text}</div>}
+				{skill ? <SkillInvocation skill={skill} /> : text && <div className="fw-chat-request-text">{text}</div>}
 				{images.length > 0 && (
-					<div className="mt-1 flex flex-wrap gap-2">
+					<div className="flex min-w-0 flex-wrap gap-2">
 						{images.map((image, i) => (
 							// biome-ignore lint/suspicious/noArrayIndexKey: 消息内容块按位置稳定，没有独立 id
 							<ImageThumb key={i} image={image} alt={`消息中的图片 ${i + 1}`} />
@@ -103,10 +96,11 @@ const TurnBlocksView = memo(function TurnBlocksView({
 	folded: boolean;
 	onOpenPanel: () => void;
 }) {
+	if (!blocks.length) return null;
 	return (
-		<div className="fw-log-row">
-			{blocks.length > 0 && <div className="fw-log-label fw-log-assistant"><p className="fw-transcript-speaker">FloWork</p></div>}
-			<div className="fw-log-events min-w-0 space-y-3">
+		<div className="fw-chat-assistant" role="group" aria-label="FloWork 回复">
+			<div className="fw-chat-author"><span><Icon name="sparkles" className="size-3.5" /></span>FloWork</div>
+			<div className="fw-chat-response">
 				{blocks.map((block) => {
 					if (block.type === "execution") {
 						return (
@@ -129,14 +123,12 @@ const TurnBlocksView = memo(function TurnBlocksView({
 									</div>
 								)}
 								{block.stopReason === "error" && (
-									<Gutter mark="✗" className="text-err">
-										<span className="text-err">{block.errorMessage || "请求失败"}</span>
-									</Gutter>
+									<div className="fw-chat-outcome" data-tone="error" role="status">
+										<Icon name="x" className="size-4 shrink-0" /><span>{block.errorMessage || "请求失败"}</span>
+									</div>
 								)}
 								{block.stopReason === "aborted" && (
-									<Gutter mark="⎿" className="text-muted">
-										<span className="text-muted">已中断</span>
-									</Gutter>
+									<div className="fw-chat-outcome" role="status"><Icon name="stop" className="size-4 shrink-0" />已中断</div>
 								)}
 							</div>
 						);
