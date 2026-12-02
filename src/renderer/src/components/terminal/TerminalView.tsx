@@ -628,9 +628,15 @@ function ComposerToolbar({ canSend, onSend, canMention, onMention }: { canSend: 
 			<div className="fw-composer-actions">
 				{state && <ModelThinkingPicker key={state.sessionId} state={state} models={models} onModel={setModel} onThinking={setThinkingLevel} onRefresh={loadModels} />}
 				{isRunning && !canSend ? (
-					<button type="button" onClick={() => void abort()} title="中断当前任务（Esc）" aria-label="中断当前任务" className="fw-workbench-button fw-composer-action fw-composer-stop">
-						<Icon name="stop" className="size-3.5" />
-						<span className="fw-composer-stop-label">中断</span>
+					<button
+						type="button"
+						onClick={() => void abort()}
+						title="中断当前任务（Esc）"
+						aria-label="中断当前任务"
+						aria-keyshortcuts="Escape"
+						className="fw-workbench-button fw-composer-action fw-composer-stop"
+					>
+						<Icon name="stop" className="size-4" />
 					</button>
 				) : (
 					<button

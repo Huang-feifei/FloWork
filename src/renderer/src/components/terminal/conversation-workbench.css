@@ -59,8 +59,18 @@
 .fw-session-workbench .fw-composer-action { width: 34px; border-radius: 7px; }
 .fw-composer-action:disabled { opacity: .45; }
 .fw-session-workbench .fw-composer-tools { margin: 0 9px; padding-inline: 0; }
-.fw-session-workbench .fw-composer-stop { color: var(--color-err); background: var(--color-err-soft); border-color: transparent; }
-.fw-session-workbench .fw-composer-stop:hover { background: color-mix(in srgb, var(--color-err) 22%, var(--color-term)); }
+.fw-session-workbench .fw-composer-stop {
+	padding-inline: 0;
+	color: var(--color-fg);
+	background: var(--color-panel-2);
+	border-color: var(--color-border-strong);
+	transition: color .15s ease, background-color .15s ease, border-color .15s ease;
+}
+.fw-session-workbench .fw-composer-stop:is(:hover, :focus-visible) {
+	color: var(--color-err);
+	background: var(--color-err-soft);
+	border-color: color-mix(in srgb, var(--color-err) 45%, var(--color-border-strong));
+}
 
 .fw-session-running {
 	display: flex;
