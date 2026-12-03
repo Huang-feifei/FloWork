@@ -5,11 +5,13 @@ import { appReleasePage, createAppUpdateChecker } from "./app-update";
 import { AppUpdateDownload } from "./app-update-download";
 import { logError } from "./log";
 import { BROWSER_CHANNELS } from "@shared/browser";
+import { DESIGN_PREVIEW_CHANNELS, type DesignTarget } from "@shared/design";
 import { type BackendMethod, ELECTRON_CHANNELS } from "@shared/protocol";
 // 窗口背景色只在页面渲染前可见，必须与 styles.css 的 --color-window 一致；三处取值统一从这里来。
 import { windowColor } from "@shared/window-colors";
 import type { Backend } from "../core/backend";
 import type { BrowserManager } from "./browser";
+import { DesignPreviewManager } from "./design-preview";
 
 /**
  * 渲染进程的后端客户端标识。
@@ -26,6 +28,7 @@ export function registerIpc(
 	getBrowser: (win: BrowserWindow) => BrowserManager | undefined,
 	isAppUrl: (url: string) => boolean,
 	restartForAppUpdate: (installer: string) => void,
+	confirmDesignPreview?: (target: DesignTarget) => Promise<boolean>,
 ): void {
 	const requireAppFrame = (event: IpcMainInvokeEvent): BrowserWindow => {
 		const win = getWindow();
@@ -87,6 +90,19 @@ export function registerIpc(
 	ipcMain.handle(BROWSER_CHANNELS.command, (event, command: unknown) => {
 		const manager = getBrowser(requireAppFrame(event));
 		if (!manager) throw new Error("浏览器窗口不可用。");
+		return manager.command(command);
+	});
+
+	const designs = new WeakMap<BrowserWindow, DesignPreviewManager>();
+	ipcMain.handle(DESIGN_PREVIEW_CHANNELS.command, (event, command: unknown) => {
+		const win = requireAppFrame(event);
+		let manager = designs.get(win);
+		if (!manager) {
+			// 遮挡通知与历史预览的清理不应启动新访客会话。
+			if (!command || typeof command !== "object" || (command as { type?: unknown }).type !== "open") return;
+			manager = new DesignPreviewManager(win, backend.projects, confirmDesignPreview);
+			designs.set(win, manager);
+		}
 		return manager.command(command);
 	});
 

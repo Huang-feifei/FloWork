@@ -10,6 +10,7 @@ import type {
 	SessionCommand,
 	SshHostInput,
 } from "@shared/protocol";
+import type { PortForwardInput } from "@shared/port-forward";
 import { transport } from "./transport";
 
 function call<M extends BackendMethod>(method: M, params: BackendMethods[M]["params"]): Promise<BackendMethods[M]["result"]> {
@@ -80,6 +81,24 @@ export const api = {
 		exportToLocal: (hostId: string, path: string, targetPath: string) => call("server.exportToLocal", { hostId, path, targetPath }),
 		monitor: (hostId: string) => call("server.monitor", { hostId }),
 	},
+	transfers: {
+		list: () => call("transfers.list", undefined),
+		pickUpload: (hostId: string, remoteDir: string) => call("transfers.pickUpload", { hostId, remoteDir }),
+		pickDownload: (hostId: string, remotePath: string) => call("transfers.pickDownload", { hostId, remotePath }),
+		copy: (hostId: string, source: string, targetDir: string) => call("transfers.copy", { hostId, source, targetDir }),
+		cancel: (id: string) => call("transfers.cancel", { id }),
+		retry: (id: string) => call("transfers.retry", { id }),
+	},
+	forwards: {
+		list: () => call("forwards.list", undefined),
+		create: (input: PortForwardInput) => call("forwards.create", { input }),
+		remove: (id: string) => call("forwards.remove", { id }),
+		start: (id: string) => call("forwards.start", { id }),
+		stop: (id: string) => call("forwards.stop", { id }),
+	},
+	monitor: {
+		snapshots: (hostIds: string[]) => call("monitor.snapshots", { hostIds }),
+	},
 	pickSavePath: (defaultName?: string) => call("app.pickSavePath", { defaultName }),
 	listWorkspace: (root: string, path?: string) => call("workspace.list", { root, path }),
 	readWorkspaceFile: (root: string, path: string) => call("workspace.read", { root, path }),
@@ -97,6 +116,8 @@ export const api = {
 	servePreview: (root: string) => call("preview.serve", { root }),
 	design: {
 		list: (projectId: string) => call("design.list", { projectId }),
+		create: (projectId: string, name: string) => call("design.create", { projectId, name }),
+		target: (projectId: string, name: string, frameId: string) => call("design.target", { projectId, name, frameId }),
 		read: (projectId: string, name: string) => call("design.read", { projectId, name }),
 		thumbnail: (projectId: string, name: string, snapshot: string) => call("design.thumbnail", { projectId, name, snapshot }),
 	},
@@ -115,7 +136,7 @@ export const api = {
 
 	/** 终端按 cwd 幂等：同一目录重复 open 会复用同一个 shell（远程路径由后端根据项目注册表自动识别） */
 	terminal: {
-		open: (cwd: string, cols: number, rows: number, hostId?: string) => call("terminal.open", { cwd, cols, rows, hostId }),
+		open: (cwd: string, cols: number, rows: number, hostId?: string, isolated?: boolean) => call("terminal.open", { cwd, cols, rows, hostId: hostId ?? null, isolated }),
 		write: (terminalId: string, data: string) => call("terminal.write", { terminalId, data }),
 		resize: (terminalId: string, cols: number, rows: number) => call("terminal.resize", { terminalId, cols, rows }),
 		close: (terminalId: string) => call("terminal.close", { terminalId }),

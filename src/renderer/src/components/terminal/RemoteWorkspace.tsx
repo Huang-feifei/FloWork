@@ -6,17 +6,23 @@ import { type RemoteSection, useApp } from "../../store";
 import { askConfirm } from "../ConfirmDialog";
 import { Icon, type IconName } from "../Icon";
 import { PageHeading, WorkbenchEmpty } from "../PageHeading";
-import { Button } from "../ui";
+import { Button, Select } from "../ui";
 import { Menu } from "../sidebar/Menu";
 import { RemoteHostDialog, RemoteProjectDialog } from "../sidebar/RemoteProjectDialog";
 import type { RemoteTerminalRequest } from "./TerminalPanel";
 import "./remote-workspace.css";
 
 const RemoteTerminal = lazy(() => import("./TerminalPanel").then((m) => ({ default: m.TerminalTab })));
+const PortForwardPanel = lazy(() => import("./PortForwardPanel").then((m) => ({ default: m.PortForwardPanel })));
+const RemoteMonitorPanel = lazy(() => import("./RemoteMonitorPanel").then((m) => ({ default: m.RemoteMonitorPanel })));
+const RemoteFiles = lazy(() => import("../panels/ServerFiles").then((m) => ({ default: m.ServerFiles })));
 const NAV: { id: RemoteSection; icon: IconName; label: string }[] = [
 	{ id: "hosts", icon: "server", label: "全部主机" },
 	{ id: "recent", icon: "refresh", label: "最近连接" },
 	{ id: "terminal", icon: "square-terminal", label: "远程终端" },
+	{ id: "files", icon: "folder-open", label: "服务器文件" },
+	{ id: "forwards", icon: "arrow-right", label: "端口转发" },
+	{ id: "monitor", icon: "server", label: "主机监控" },
 ];
 
 function address(host: SshHost): string {
@@ -62,13 +68,16 @@ export function RemoteWorkspace() {
 	const [query, setQuery] = useState("");
 	const [groupId, setGroupId] = useState<string | null>(null);
 	const [request, setRequest] = useState<RemoteTerminalRequest | null>(null);
+	const [fileHostId, setFileHostId] = useState("");
+	const fileHost = hosts.find((host) => host.id === fileHostId);
 	const [pendingHost, setPendingHost] = useState<string | null>(null);
 	const [dialog, setDialog] = useState<{ type: "edit"; host: SshHost | null } | { type: "directory"; host: SshHost } | null>(null);
 	const [menu, setMenu] = useState<{ id: string; area: string; x: number; y: number } | null>(null);
 	const mounted = useRef(false);
+	const connectionIntent = useRef(0);
 	useEffect(() => {
 		mounted.current = true;
-		return () => { mounted.current = false; };
+		return () => { mounted.current = false; connectionIntent.current += 1; };
 	}, []);
 
 	const hostIds = new Set(hosts.map((host) => host.id));
@@ -97,6 +106,8 @@ export function RemoteWorkspace() {
 	const quickHost = shown.length === 1 ? shown[0] : null;
 	const menuHost = menu && hosts.find((host) => host.id === menu.id);
 	const changeSection = useCallback((next: RemoteSection) => {
+		connectionIntent.current += 1;
+		setPendingHost(null);
 		setMenu(null);
 		setGroupId(null);
 		setRemoteSection(next);
@@ -105,23 +116,29 @@ export function RemoteWorkspace() {
 	const clearRequest = useCallback(() => setRequest(null), []);
 
 	const connect = async (host: SshHost, mode: "terminal" | "session") => {
-		if (!mounted.current) return;
+		if (!mounted.current || useApp.getState().view !== "remote") return;
+		const intent = ++connectionIntent.current;
+		const sectionAtStart = useApp.getState().remoteSection;
+		const isCurrent = () => {
+			const state = useApp.getState();
+			return mounted.current && connectionIntent.current === intent && state.view === "remote" && state.remoteSection === sectionAtStart;
+		};
 		setPendingHost(host.id);
 		try {
 			const cwd = host.defaultPath || (await api.hosts.listDirs(host.id)).home;
-			if (!mounted.current || useApp.getState().view !== "remote" || !useApp.getState().hosts.some((item) => item.id === host.id)) return;
+			if (!isCurrent() || !useApp.getState().hosts.some((item) => item.id === host.id && item.host === host.host && item.port === host.port && item.user === host.user && item.auth === host.auth && item.keyPath === host.keyPath && item.defaultPath === host.defaultPath)) return;
 			if (mode === "session") await addRemoteProject(host.id, cwd, host.name || address(host));
 			else {
 				setRequest({ hostId: host.id, cwd });
 				changeSection("terminal");
 			}
 		} catch (e) {
-			if (!mounted.current) return;
+			if (!isCurrent()) return;
 			const changedHost = hostKeyErrorHost(e);
-			if (changedHost) setHostKeyPrompt(changedHost, () => void connect(host, mode));
+			if (changedHost) setHostKeyPrompt(changedHost, () => { if (isCurrent()) void connect(host, mode); });
 			else pushNotice("error", `连接「${host.name || address(host)}」失败：${errorText(e)}`);
 		} finally {
-			if (mounted.current) setPendingHost(null);
+			if (connectionIntent.current === intent && mounted.current) setPendingHost(null);
 		}
 	};
 
@@ -159,7 +176,26 @@ export function RemoteWorkspace() {
 						{item.id === "hosts" && <span className="fw-remote-count">{hosts.length}</span>}
 					</button>)}
 				</nav>
-				{section !== "terminal" ? (
+				{section === "files" ? (
+					<div className="fw-remote-console flex-col">
+						<label className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-2 text-[12.5px]">
+							<span>服务器</span>
+							<Select value={fileHost?.id ?? ""} onChange={(event) => setFileHostId(event.target.value)} className="max-w-sm">
+								<option value="">选择一台远程主机</option>
+								{hosts.map((host) => <option key={host.id} value={host.id}>{host.name ? `${host.name} · ${address(host)}` : address(host)}</option>)}
+							</Select>
+						</label>
+						{fileHost ? <Suspense fallback={<p className="p-4 text-muted" role="status">正在加载服务器文件…</p>}><RemoteFiles hostId={fileHost.id} dedicated /></Suspense> : (
+							<div className="fw-remote-empty flex-1">{hosts.length ? "选择服务器后即可打开目录及传输队列。" : "先添加一台 SSH 主机，即可浏览文件。"}</div>
+						)}
+					</div>
+				) : section === "monitor" || section === "forwards" ? (
+					<div className="fw-remote-content">
+						<Suspense fallback={<p className="p-4 text-muted" role="status">正在加载…</p>}>
+							{section === "monitor" ? <RemoteMonitorPanel /> : <PortForwardPanel />}
+						</Suspense>
+					</div>
+				) : section !== "terminal" ? (
 					<>
 						{hosts.length > 0 && <div className="fw-remote-toolbar">
 							<form className="fw-remote-searchbar" onSubmit={(event) => {
@@ -227,8 +263,9 @@ export function RemoteWorkspace() {
 				)}
 			</div>
 
-			{section !== "terminal" && menu && menuHost && <Menu position={menu} onClose={() => setMenu(null)} items={[
+			{(section === "hosts" || section === "recent") && menu && menuHost && <Menu position={menu} onClose={() => setMenu(null)} items={[
 				{ label: "打开运维会话", disabled: !!pendingHost || sshAvailable === null, onClick: () => void connect(menuHost, "session") },
+				{ label: "浏览服务器文件", disabled: sshAvailable === null, onClick: () => { setFileHostId(menuHost.id); changeSection("files"); } },
 				{ label: "添加远程目录为项目…", disabled: sshAvailable === null, onClick: () => setDialog({ type: "directory", host: menuHost }) },
 				{ label: "编辑 / 测试连接…", onClick: () => setDialog({ type: "edit", host: menuHost }) },
 				{ label: "", separator: true },

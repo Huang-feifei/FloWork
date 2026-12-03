@@ -74,7 +74,9 @@ export async function openInBrowser(url: string): Promise<void> {
 const occlusions = new Set<symbol>();
 
 function sendOcclusion(): void {
-	void browserBridge().command({ type: "occlusion", blocked: occlusions.size > 0 }).catch(() => undefined);
+	const command = { type: "occlusion", blocked: occlusions.size > 0 } as const;
+	void browserBridge().command(command).catch(() => undefined);
+	void window.floworkDesignPreview?.command(command).catch(() => undefined);
 }
 
 export function acquireBrowserOcclusion(): () => void {
@@ -93,51 +95,55 @@ export function useBrowserOcclusion(blocked = true): void {
 	}, [blocked]);
 }
 
+export function observeNativeViewport(element: HTMLElement, visible: boolean, publish: (bounds: BrowserBounds | null) => void): () => void {
+	let frame = 0;
+	let last = "";
+	const send = (bounds: BrowserBounds | null) => {
+		const key = JSON.stringify(bounds);
+		if (key === last) return;
+		last = key;
+		publish(bounds);
+	};
+	const measure = () => {
+		frame = 0;
+		const rect = element.getBoundingClientRect();
+		const x = Math.max(0, Math.round(rect.left));
+		const y = Math.max(0, Math.round(rect.top));
+		const width = Math.max(0, Math.round(Math.min(rect.right, window.innerWidth)) - x);
+		const height = Math.max(0, Math.round(Math.min(rect.bottom, window.innerHeight)) - y);
+		send(visible && !document.hidden && width > 0 && height > 0 ? { x, y, width, height } : null);
+	};
+	const schedule = () => { if (!frame) frame = requestAnimationFrame(measure); };
+	const resize = new ResizeObserver(schedule);
+	for (let node: HTMLElement | null = element; node; node = node.parentElement) resize.observe(node);
+	const mutation = new MutationObserver(schedule);
+	mutation.observe(document.body, { attributes: true, childList: true, subtree: true });
+	window.addEventListener("resize", schedule);
+	window.addEventListener("scroll", schedule, true);
+	document.addEventListener("visibilitychange", schedule);
+	document.addEventListener("transitionend", schedule, true);
+	measure();
+	return () => {
+		cancelAnimationFrame(frame);
+		resize.disconnect();
+		mutation.disconnect();
+		window.removeEventListener("resize", schedule);
+		window.removeEventListener("scroll", schedule, true);
+		document.removeEventListener("visibilitychange", schedule);
+		document.removeEventListener("transitionend", schedule, true);
+		send(null);
+	};
+}
+
 export function useBrowserViewport(host: RefObject<HTMLDivElement | null>, visible: boolean): void {
 	useLayoutEffect(() => {
-		const bridge = browserBridge();
 		const element = host.current;
 		if (!element) return;
+		const bridge = browserBridge();
 		const owner = crypto.randomUUID();
 		let sequence = 0;
-		let frame = 0;
-		let last = "";
-		const send = (bounds: BrowserBounds | null) => {
-			const key = JSON.stringify(bounds);
-			if (key === last) return;
-			last = key;
+		return observeNativeViewport(element, visible, (bounds) => {
 			void bridge.command({ type: "viewport", owner, sequence: ++sequence, bounds }).catch(() => undefined);
-		};
-		const measure = () => {
-			frame = 0;
-			const rect = element.getBoundingClientRect();
-			const x = Math.max(0, Math.round(rect.left));
-			const y = Math.max(0, Math.round(rect.top));
-			const width = Math.max(0, Math.round(Math.min(rect.right, window.innerWidth)) - x);
-			const height = Math.max(0, Math.round(Math.min(rect.bottom, window.innerHeight)) - y);
-			send(visible && !document.hidden && width > 0 && height > 0 ? { x, y, width, height } : null);
-		};
-		const schedule = () => {
-			if (!frame) frame = requestAnimationFrame(measure);
-		};
-		const resize = new ResizeObserver(schedule);
-		for (let node: HTMLElement | null = element; node; node = node.parentElement) resize.observe(node);
-		const mutation = new MutationObserver(schedule);
-		mutation.observe(document.body, { attributes: true, childList: true, subtree: true });
-		window.addEventListener("resize", schedule);
-		window.addEventListener("scroll", schedule, true);
-		document.addEventListener("visibilitychange", schedule);
-		document.addEventListener("transitionend", schedule, true);
-		measure();
-		return () => {
-			cancelAnimationFrame(frame);
-			resize.disconnect();
-			mutation.disconnect();
-			window.removeEventListener("resize", schedule);
-			window.removeEventListener("scroll", schedule, true);
-			document.removeEventListener("visibilitychange", schedule);
-			document.removeEventListener("transitionend", schedule, true);
-			send(null);
-		};
+		});
 	}, [host, visible]);
 }

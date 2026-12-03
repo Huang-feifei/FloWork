@@ -20,11 +20,16 @@ import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
 import type { DatabaseBrowseParams, DatabaseInput, DatabaseQueryParams } from "@shared/database";
-import { designProjectRoot, listDesignDocuments, readDesignDocument, readDesignThumbnail } from "./design-documents";
-import { probeHostMonitor } from "./host-monitor";
+import { createDesignDocument, designProjectRoot, listDesignDocuments, readDesignDocument, readDesignFrameTarget, readDesignThumbnail } from "./design-documents";
+import { HostMonitorScheduler } from "./host-monitor-scheduler";
+import { REMOTE_MONITOR_HOST_LIMIT } from "@shared/remote-monitor";
+import { PortForwardManager } from "./port-forward";
+import { SftpSubsystemUnavailableError } from "./sftp-client";
+import { SftpTransferManager } from "./sftp-transfer";
+import { TerminalExtrasManager } from "./terminal-extras";
 import { clearImages, generateImages, listImageModels, listImages, readImage, removeImage } from "./image-gen";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, posix } from "node:path";
 import { acceptHostKey, inspectHostKey } from "./host-key";
 import { OpsPathMap } from "./ops-paths";
 import { HostStore, type SecretCodec } from "./hosts";
@@ -68,6 +73,8 @@ export interface BackendHost {
 	openTerminal?: (absDir: string) => void;
 	/** 系统原生文件选择对话框（挑选 SSH 私钥） */
 	pickFile?: () => Promise<string | null>;
+	/** SFTP 上传的本地来源由系统对话框选定。 */
+	pickTransferFile?: () => Promise<string | null>;
 	/** SQLite 文件选择，与 SSH 私钥过滤器分开。 */
 	pickDatabaseFile?: () => Promise<string | null>;
 	/** 系统「保存到」对话框（下载远端文件用） */
@@ -84,8 +91,12 @@ export class Backend {
 	private readonly memory = new ProjectMemoryStore();
 	readonly hosts: HostStore;
 	readonly databases: DatabaseManager;
-	/** 真终端按 cwd 归属，不随客户端断线关闭 */
+	/** 默认终端随项目保留；显式独立窗格在渲染器断开时回收。 */
 	readonly terminals: TerminalManager;
+	private readonly monitor: HostMonitorScheduler;
+	private readonly transfers: SftpTransferManager;
+	private readonly forwards: PortForwardManager;
+	private readonly terminalExtras: TerminalExtrasManager;
 	private readonly listeners = new Set<PushListener>();
 	/** clientId → 该客户端打开的会话，客户端断开时一并关闭 */
 	private readonly clientSessions = new Map<string, Set<string>>();
@@ -100,9 +111,17 @@ export class Backend {
 		this.hosts = new HostStore(undefined, host.secrets);
 		this.databases = new DatabaseManager(this.hosts, host.secrets);
 		this.workers = new WorkerManager(host.spawnWorker, (event) => this.push({ type: "auth", event }));
+		this.monitor = new HostMonitorScheduler((id) => this.hosts.require(id));
+		this.transfers = new SftpTransferManager({ resolveHost: (id) => this.hosts.require(id) });
+		this.forwards = new PortForwardManager(this.hosts);
+		this.terminalExtras = new TerminalExtrasManager({ isTerminalActive: (id) => this.terminals.has(id) });
 		this.terminals = new TerminalManager(
-			(push) => this.push(push),
+			(push) => {
+				if (push.type === "terminal_data") this.terminalExtras.output(push.terminalId, push.data);
+				this.push(push);
+			},
 			(id) => this.hosts.require(id),
+			(id) => void this.terminalExtras.terminalEnded(id).catch(() => console.error("[flowork] 终端日志无法完成关闭")),
 		);
 	}
 
@@ -295,7 +314,7 @@ export class Backend {
 				if (await this.hostOf(params.root)) throw new Error("远程项目暂不支持在浏览器中预览");
 				return this.preview.serve(params.root);
 			}
-			// ----- 只读 .vetd 设计画布：项目根来自已登记的本地项目 ID -----
+			// ----- .vetd 设计画布：项目根来自已登记的本地项目 ID -----
 			case "design.list": {
 				const params = (rawParams ?? {}) as BackendMethods["design.list"]["params"];
 				return listDesignDocuments(await designProjectRoot(this.projects, params.projectId));
@@ -310,10 +329,28 @@ export class Backend {
 				const root = await designProjectRoot(this.projects, params.projectId);
 				return readDesignThumbnail(root, params.name, params.snapshot);
 			}
+			case "design.create": {
+				const params = (rawParams ?? {}) as BackendMethods["design.create"]["params"];
+				return createDesignDocument(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.target": {
+				const params = (rawParams ?? {}) as BackendMethods["design.target"]["params"];
+				const root = await designProjectRoot(this.projects, params.projectId);
+				const { frame } = await readDesignFrameTarget(root, params.name, params.frameId);
+				return { file: `${params.name}/${frame.file}`, title: frame.title };
+			}
 			// ----- 服务器目录：按 hostId + 绝对路径操作 -----
 			case "server.list": {
 				const params = rawParams as BackendMethods["server.list"]["params"];
-				return remoteFs.listServerDir(await this.hosts.require(params.hostId), params.path);
+				try {
+					return await this.transfers.listDir(params.hostId, params.path);
+				} catch (error) {
+					// A policy/credential rejection is not a reason to retry the same target through a less constrained shell.
+					if (!(error instanceof SftpSubsystemUnavailableError)) throw error;
+					const host = await this.hosts.require(params.hostId);
+					const path = params.path === "." ? (await remoteFs.listRemoteDirs(host)).home : params.path;
+					return remoteFs.listServerDir(host, path);
+				}
 			}
 			case "server.read": {
 				const params = rawParams as BackendMethods["server.read"]["params"];
@@ -356,8 +393,40 @@ export class Backend {
 			}
 			case "server.monitor": {
 				const params = rawParams as BackendMethods["server.monitor"]["params"];
-				return probeHostMonitor(await this.hosts.require(params.hostId));
+				await this.hosts.require(params.hostId);
+				return this.monitor.snapshot(params.hostId);
 			}
+			case "monitor.snapshots": {
+				const { hostIds } = rawParams as BackendMethods["monitor.snapshots"]["params"];
+				if (!Array.isArray(hostIds) || hostIds.length > REMOTE_MONITOR_HOST_LIMIT || hostIds.some((id) => typeof id !== "string" || !id || id.length > 128)) throw new Error(`监控主机列表无效（最多 ${REMOTE_MONITOR_HOST_LIMIT} 台）`);
+				return this.monitor.snapshots(hostIds);
+			}
+			case "transfers.list": return this.transfers.list();
+			case "transfers.pickUpload": {
+				const { hostId, remoteDir } = rawParams as BackendMethods["transfers.pickUpload"]["params"];
+				if (!this.host.pickTransferFile) throw new Error("当前外壳不支持系统文件对话框");
+				const local = await this.host.pickTransferFile();
+				return local ? this.transfers.enqueueUpload(hostId, remoteDir, local) : null;
+			}
+			case "transfers.pickDownload": {
+				const { hostId, remotePath } = rawParams as BackendMethods["transfers.pickDownload"]["params"];
+				if (!this.host.pickSavePath) throw new Error("当前外壳不支持系统保存对话框");
+				if (typeof remotePath !== "string" || !remotePath.startsWith("/") || remotePath.length > 4096) throw new Error("无效的远程路径");
+				const name = posix.basename(remotePath).replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_");
+				const local = await this.host.pickSavePath(name === "." || name === ".." ? "download" : name || "download");
+				return local ? this.transfers.enqueueDownload(hostId, remotePath, local) : null;
+			}
+			case "transfers.copy": {
+				const { hostId, source, targetDir } = rawParams as BackendMethods["transfers.copy"]["params"];
+				return this.transfers.enqueueCopy(hostId, source, targetDir);
+			}
+			case "transfers.cancel": return this.transfers.cancel((rawParams as BackendMethods["transfers.cancel"]["params"]).id);
+			case "transfers.retry": return this.transfers.retry((rawParams as BackendMethods["transfers.retry"]["params"]).id);
+			case "forwards.list": return this.forwards.list();
+			case "forwards.create": return this.forwards.create((rawParams as BackendMethods["forwards.create"]["params"]).input);
+			case "forwards.remove": return this.forwards.remove((rawParams as BackendMethods["forwards.remove"]["params"]).id);
+			case "forwards.start": return this.forwards.start((rawParams as BackendMethods["forwards.start"]["params"]).id);
+			case "forwards.stop": return this.forwards.stop((rawParams as BackendMethods["forwards.stop"]["params"]).id);
 			case "hosts.get":
 				return this.hosts.list();
 			case "hosts.add": {
@@ -367,14 +436,28 @@ export class Backend {
 			}
 			case "hosts.update": {
 				const params = rawParams as BackendMethods["hosts.update"]["params"];
+				const previous = await this.hosts.get(params.id);
 				await this.hosts.update(params.id, params.patch);
+				this.monitor.invalidate(params.id);
+				const current = await this.hosts.get(params.id);
+				const connectionChanged = previous && current && (["host", "port", "user", "auth", "keyPath", "password"] as const).some((key) => previous[key] !== current[key]);
+				if (connectionChanged) {
+					this.terminals.closeByHost(params.id);
+					this.push({ type: "terminal_host_reset", hostId: params.id });
+					await Promise.all([this.transfers.invalidateHost(params.id), this.forwards.stopHost(params.id)]);
+				}
 				return this.hostsChanged(await this.hosts.list());
 			}
 			case "hosts.remove": {
 				const params = rawParams as BackendMethods["hosts.remove"]["params"];
 				await this.hosts.remove(params.id);
 				this.terminals.closeByHost(params.id);
-				return this.hostsChanged(await this.hosts.list());
+				this.monitor.invalidate(params.id);
+				// start cleanup before publishing; a failure to persist forward definitions does not undelete the host.
+				const cleanup = Promise.allSettled([this.transfers.cancelHost(params.id), this.forwards.removeHost(params.id)]);
+				const hosts = this.hostsChanged(await this.hosts.list());
+				if ((await cleanup).some((result) => result.status === "rejected")) console.error("[flowork] 删除主机后未能完全清理传输或转发");
+				return hosts;
 			}
 			case "hosts.test": {
 				const params = rawParams as BackendMethods["hosts.test"]["params"];
@@ -499,9 +582,9 @@ export class Backend {
 			}
 			case "terminal.open": {
 				const params = rawParams as BackendMethods["terminal.open"]["params"];
-				// 界面只传 cwd：远程路径通过项目注册表反查出主机
-				if (!params.hostId && params.cwd) params.hostId = (await this.hostOf(params.cwd))?.id;
-				return this.terminals.open(params);
+				// 新客户端能明确指定本地；仅旧调用省略 hostId 时才按项目推断。
+				const hostId = params.hostId === undefined && params.cwd ? (await this.hostOf(params.cwd))?.id : params.hostId;
+				return this.terminals.open({ ...params, hostId });
 			}
 			case "terminal.write": {
 				const params = rawParams as BackendMethods["terminal.write"]["params"];
@@ -514,6 +597,26 @@ export class Backend {
 			case "terminal.close": {
 				const params = rawParams as BackendMethods["terminal.close"]["params"];
 				return this.terminals.close(params);
+			}
+			case "terminalExtras.listSnippets": return this.terminalExtras.listSnippets();
+			case "terminalExtras.createSnippet": return this.terminalExtras.createSnippet((rawParams as BackendMethods["terminalExtras.createSnippet"]["params"]).input);
+			case "terminalExtras.updateSnippet": {
+				const { id, input } = rawParams as BackendMethods["terminalExtras.updateSnippet"]["params"];
+				return this.terminalExtras.updateSnippet(id, input);
+			}
+			case "terminalExtras.removeSnippet": return this.terminalExtras.removeSnippet((rawParams as BackendMethods["terminalExtras.removeSnippet"]["params"]).id);
+			case "terminalExtras.listLogs": return this.terminalExtras.listLogs((rawParams as BackendMethods["terminalExtras.listLogs"]["params"]).terminalId);
+			case "terminalExtras.startLog": return this.terminalExtras.startLog((rawParams as BackendMethods["terminalExtras.startLog"]["params"]).terminalId);
+			case "terminalExtras.stopLog": return this.terminalExtras.stopLog((rawParams as BackendMethods["terminalExtras.stopLog"]["params"]).terminalId);
+			case "terminalExtras.revealLog": {
+				const { terminalId, id } = rawParams as BackendMethods["terminalExtras.revealLog"]["params"];
+				if (!this.host.revealItem) throw new Error("当前外壳无法打开系统文件管理器");
+				this.host.revealItem(await this.terminalExtras.resolveLogPath(terminalId, id));
+				return null;
+			}
+			case "terminalExtras.removeLog": {
+				const { terminalId, id } = rawParams as BackendMethods["terminalExtras.removeLog"]["params"];
+				return this.terminalExtras.removeLog(terminalId, id);
 			}
 			case "database.list": return this.databases.list();
 			case "database.save": { const p = rawParams as { id?: string; input: DatabaseInput }; return this.databases.save(p.id, p.input); }
@@ -608,9 +711,10 @@ export class Backend {
 		return list.sort((a, b) => b.lastModified - a.lastModified);
 	}
 
-	/** 客户端断开（网页标签关闭）时，关闭它打开的会话。终端不在此列：它按项目存在，刷新页面不该杀掉正在跑的命令 */
+	/** 回收没有界面可重新挂接的会话和独立终端；项目默认终端继续运行。 */
 	async releaseClient(clientId: string): Promise<void> {
 		this.databases.releaseClient(clientId);
+		this.terminals.closeIsolated();
 		const owned = this.clientSessions.get(clientId);
 		this.clientSessions.delete(clientId);
 		if (!owned) return;
@@ -623,8 +727,9 @@ export class Backend {
 
 	async shutdown(): Promise<void> {
 		this.databases.dispose();
+		this.monitor.dispose();
 		this.terminals.closeAll();
 		this.preview.closeAll();
-		await this.workers.shutdownAll();
+		await Promise.all([this.workers.shutdownAll(), this.terminalExtras.dispose(), this.transfers.dispose(), this.forwards.dispose()]);
 	}
 }

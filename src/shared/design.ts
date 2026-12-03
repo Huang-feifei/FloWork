@@ -1,9 +1,6 @@
-/**
- * 只读 `.vetd` 设计画布的共享类型。
- *
- * 画布内容是只读投影：`design.json`（v1 / vetta-design）里的 canvas 与 frame 坐标，
- * 加上 `.snapshots/` 里已经渲染好的 PNG 快照。TSX 源码永远不进入这条通道。
- */
+import type { BrowserBounds } from "./browser";
+
+/** `.vetd` 元数据与隔离实时预览的接口；源码和编译结果不桥接到应用界面。 */
 
 /** `design.json` 的 canvas 视口 */
 export interface DesignViewport {
@@ -33,11 +30,50 @@ export interface DesignDocument {
 	frames: DesignFrame[];
 }
 
-/** 后端接口契约：只看画布与已渲染快照，不写回任何文件。 */
+export interface DesignTarget { projectId: string; name: string; frameId: string }
+export type CreatedDesign = Omit<DesignTarget, "projectId">;
+export const DESIGN_SKILL_NAME = "flowork-ui-design";
+export const DESIGN_SKILL_COMMAND = `/skill:${DESIGN_SKILL_NAME}`;
+export const DESIGN_CREATE_TOOL = "flowork_design_create";
+
+/** Returns undefined for ordinary text or other slash commands, including similar skill names. */
+export function designSkillArgs(message: string): string | undefined {
+	if (!message.startsWith(DESIGN_SKILL_COMMAND)) return undefined;
+	const rest = message.slice(DESIGN_SKILL_COMMAND.length);
+	return !rest || /^\s/.test(rest) ? rest.trim() : undefined;
+}
+
+export function createdDesignFromDetails(value: unknown): CreatedDesign | null {
+	if (!value || typeof value !== "object") return null;
+	const { name, frameId } = value as Record<string, unknown>;
+	return typeof name === "string" && name.length <= 255 && name.endsWith(".vetd") && !/[\\/:]/.test(name)
+		&& typeof frameId === "string" && frameId.length > 0 && frameId.length <= 128 ? { name, frameId } : null;
+}
+
+/** 设计文档操作；预览由独立的桌面视图托管。 */
 export interface DesignMethods {
 	/** 列出项目根目录下第一层的真实 `.vetd` 目录名 */
 	"design.list": { params: { projectId: string }; result: string[] };
 	"design.read": { params: { projectId: string; name: string }; result: DesignDocument };
 	/** 读取快照图片（有界、仅 .snapshots 内的普通文件，且必须是 PNG/JPEG 位图），返回内联 data URL */
 	"design.thumbnail": { params: { projectId: string; name: string; snapshot: string }; result: { dataUrl: string } };
+	"design.create": { params: { projectId: string; name: string }; result: CreatedDesign };
+	"design.target": { params: DesignTarget; result: { file: string; title: string } };
 }
+
+export type DesignPreviewCommand =
+	| { type: "open"; owner: string; target: DesignTarget }
+	| { type: "close" | "refresh"; owner: string }
+	| { type: "bounds"; owner: string; bounds: BrowserBounds | null }
+	| { type: "occlusion"; blocked: boolean };
+
+export type DesignPreviewState =
+	| { owner: string; phase: "authorizing" | "building" | "ready" }
+	| { owner: string; phase: "error" | "denied"; message: string };
+
+export interface DesignPreviewBridge {
+	command(command: DesignPreviewCommand): Promise<void>;
+	onState(listener: (state: DesignPreviewState) => void): () => void;
+}
+
+export const DESIGN_PREVIEW_CHANNELS = { command: "flowork:design:preview", state: "flowork:design:preview-state" } as const;

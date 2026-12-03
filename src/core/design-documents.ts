@@ -1,16 +1,18 @@
 /**
- * 只读 `.vetd` 设计文档：项目根目录下的 `<name>.vetd/design.json` 与 `.snapshots/`。
+ * `.vetd` 设计文档：项目根目录下的 `<name>.vetd/design.json`、`.snapshots/` 与本地 TSX。
  *
  * 设计约束（与工作区文件浏览不同，这里不直接复用 workspace.read 的路径解析，
  * 因为它只做了字符串层面的边界检查，没有 realpath / 符号链接校验）：
  * - 只从已登记的本地项目根解析：未登记或 SSH 项目在打开任何项目文件之前拒绝；
  * - 只读 `design.json`（v1 + type=vetta-design）与 `.snapshots` 中 `<id>-<timestamp>.png`；
  *   快照按魔数只接受 PNG / JPEG 位图（真实样本里存在 JPEG 字节的 .png 文件）。
- * - 绝不加载 / 执行 TSX，绝不回写；
- * - 单个 manifest、单个快照都有大小上限，画框数量有上限；
- * - 不信任 `frame.file`：只做格式检查，不用它读任何文件。
+ * - 画布读取通道绝不加载 / 执行 TSX；只有预览目标 API 会把已校验的 manifest 相对
+ *   TSX 路径交给编译器，编译器再做一次 realpath / 链接校验。
+ * - 单个 manifest、单个快照 / 画框源码都有大小上限，画框数量有上限；
+ * - 新建设计只独占创建自己的 `.vetd` 目录，同名时绝不覆盖；
+ * - 不信任 manifest 之外的 `frame.file`：只接受 manifest 中通过格式校验的相对 TSX 路径。
  */
-import { lstat, open, opendir, realpath } from "node:fs/promises";
+import { lstat, mkdir, open, opendir, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { DesignDocument, DesignFrame, DesignViewport } from "@shared/design";
 import type { Project } from "@shared/protocol";
@@ -21,6 +23,15 @@ export const MAX_DESIGN_MANIFEST_BYTES = 2 * 1024 * 1024;
 export const MAX_DESIGN_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 /** 一份设计最多 500 个画框，超过即视为坏文档。 */
 export const MAX_DESIGN_FRAMES = 500;
+/** 单个画框源码上限；预览编译器读取同一上限。 */
+export const MAX_DESIGN_FRAME_SOURCE_BYTES = 4 * 1024 * 1024;
+/** 新建设计名（含 .vetd 后缀）的合理长度上限。 */
+const MAX_NEW_DESIGN_NAME = 120;
+/** 新建设计的默认画框。 */
+const STARTER_FRAME_ID = "home";
+const STARTER_FRAME_FILE = "frames/home.tsx";
+const STARTER_WIDTH = 1440;
+const STARTER_HEIGHT = 900;
 /** 项目根目录与 .snapshots 目录的条目上限，避免在超大目录上做无界扫描。 */
 const MAX_DESIGN_ENTRIES = 10_000;
 const MAX_SNAPSHOT_ENTRIES = 5_000;
@@ -76,6 +87,13 @@ function validDesignName(name: string): boolean {
 function assertDesignName(name: unknown): string {
 	if (typeof name !== "string" || !validDesignName(name)) throw new Error("设计目录名称无效（必须是一级 .vetd 目录名）");
 	return name;
+}
+
+function assertFrameId(frameId: unknown): string {
+	if (typeof frameId !== "string") throw new Error("画框 ID 无效");
+	const id = frameId.trim();
+	if (!ID_PATTERN.test(id)) throw new Error("画框 ID 无效");
+	return id;
 }
 
 function assertSnapshotName(snapshot: unknown): string {
@@ -283,7 +301,7 @@ function parseViewport(value: unknown): DesignViewport | null {
 }
 
 /** 只校验 `frame.file` 的格式，绝不据此读文件；格式可疑的整帧跳过。 */
-function isSafeFrameFile(value: unknown): boolean {
+function isSafeFrameFile(value: unknown): value is string {
 	if (typeof value !== "string" || !value || value.length > 512) return false;
 	if (!value.endsWith(".tsx")) return false;
 	if (/[\u0000-\u001f\\]/.test(value)) return false;
@@ -291,7 +309,20 @@ function isSafeFrameFile(value: unknown): boolean {
 	return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
 }
 
-function parseFrame(value: unknown): DesignFrame | null {
+/** 预览目标额外拒绝隐藏目录、依赖目录与生成目录，避免把外部/链接内容带进来。 */
+const FORBIDDEN_FRAME_SEGMENTS = new Set(["node_modules", ".history", ".snapshots", ".vetd-build", ".git"]);
+function isPermittedFrameFile(file: string): boolean {
+	if (!isSafeFrameFile(file)) return false;
+	// `?` / `#` / `%` / `:` 会被导入器当成查询、片段或驱动器语义，预览目标一律拒绝。
+	if (/[?#%:]/.test(file)) return false;
+	for (const segment of file.split("/")) {
+		if (segment.startsWith(".")) return false;
+		if (FORBIDDEN_FRAME_SEGMENTS.has(segment)) return false;
+	}
+	return true;
+}
+
+function parseFrame(value: unknown): { frame: DesignFrame; file: string | null } | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const raw = value as Record<string, unknown>;
 	if (typeof raw.id !== "string") return null;
@@ -302,14 +333,22 @@ function parseFrame(value: unknown): DesignFrame | null {
 	const width = boundedNumber(raw.width, 0.0001, MAX_FRAME_SIZE);
 	const height = boundedNumber(raw.height, 0.0001, MAX_FRAME_SIZE);
 	if (x === null || y === null || width === null || height === null) return null;
-	if (raw.file !== undefined && !isSafeFrameFile(raw.file)) return null;
+	let file: string | null = null;
+	if (raw.file !== undefined) {
+		if (!isSafeFrameFile(raw.file)) return null;
+		file = raw.file;
+	}
 	const title = typeof raw.title === "string" ? raw.title.trim().slice(0, MAX_FRAME_TITLE) : "";
 	const rawRadius = boundedNumber(raw.radius, -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
 	const radius = Math.max(0, Math.min(rawRadius ?? DEFAULT_FRAME_RADIUS, Math.min(width, height) / 2));
-	return { id, title: title || id, x, y, width, height, radius, snapshot: null };
+	return { frame: { id, title: title || id, x, y, width, height, radius, snapshot: null }, file };
 }
 
-function parseManifest(text: string): { viewport: DesignViewport | null; frames: DesignFrame[] } {
+function parseManifest(text: string): {
+	viewport: DesignViewport | null;
+	frames: DesignFrame[];
+	frameFiles: Map<string, string | null>;
+} {
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(text);
@@ -325,15 +364,17 @@ function parseManifest(text: string): { viewport: DesignViewport | null; frames:
 		throw new Error(`画框数量超过上限（最多 ${MAX_DESIGN_FRAMES}）`);
 	}
 	const frames: DesignFrame[] = [];
+	const frameFiles = new Map<string, string | null>();
 	const seen = new Set<string>();
 	for (const item of manifest.frames) {
-		const frame = parseFrame(item);
+		const parsedFrame = parseFrame(item);
 		// 坏画框与重复 id 只跳过该项，不让整份文档不可用；重复时保留第一个。
-		if (!frame || seen.has(frame.id)) continue;
-		seen.add(frame.id);
-		frames.push(frame);
+		if (!parsedFrame || seen.has(parsedFrame.frame.id)) continue;
+		seen.add(parsedFrame.frame.id);
+		frames.push(parsedFrame.frame);
+		frameFiles.set(parsedFrame.frame.id, parsedFrame.file);
 	}
-	return { viewport: parseViewport(manifest.canvas), frames };
+	return { viewport: parseViewport(manifest.canvas), frames, frameFiles };
 }
 
 /** 读取并解析 `<root>/<name>.vetd` 的只读画布。 */
@@ -349,6 +390,223 @@ export async function readDesignDocument(root: unknown, name: unknown): Promise<
 		if (snapshot && (await isUsableSnapshot(snapshotDir, snapshot))) frame.snapshot = snapshot;
 	}
 	return { viewport, frames };
+}
+
+/** 本地设计画框的预览目标（`file` 是 manifest 中已校验的相对 TSX 路径）。 */
+export interface DesignFrameTargetFrame {
+	id: string;
+	file: string;
+	title: string;
+	width: number;
+	height: number;
+}
+
+export interface DesignFrameTarget {
+	/** 设计目录的真实绝对路径 */
+	directory: string;
+	frame: DesignFrameTargetFrame;
+}
+
+/** 兼容别名：强调这是「本地、可编译」的目标，不是公开的只读 DesignFrame。 */
+export type DesignLocalFrameTarget = DesignFrameTarget;
+
+/**
+ * 从**已校验的 manifest** 中取出一个画框的本地预览目标。
+ * 不扫描 `.snapshots`，也不信任 manifest 以外的路径；只匹配 manifest 里通过
+ * `isSafeFrameFile` 校验的 `<frames...>.tsx` 相对路径。文件存在时必须是不在链接链上的
+ * 真实普通文件；文件缺失时仍返回目标路径，方便父会话先构造 AI 上下文，编译时再报
+ * 可操作的「找不到文件」错误。
+ */
+export async function readDesignFrameTarget(root: unknown, name: unknown, frameId: unknown): Promise<DesignFrameTarget> {
+	const dirReal = await resolveDesignDir(root, name);
+	const id = assertFrameId(frameId);
+	const manifest = await readBoundedRegularFile(dirReal, "design.json", MAX_DESIGN_MANIFEST_BYTES);
+	const { frames, frameFiles } = parseManifest(manifest.toString("utf8"));
+	const frame = frames.find((item) => item.id === id);
+	if (!frame) throw new Error(`画框不存在：${id}`);
+	const file = frameFiles.get(id) ?? null;
+	if (!file) throw new Error(`画框 ${id} 没有可渲染的 TSX 文件`);
+	if (!isPermittedFrameFile(file)) throw new Error(`画框 ${id} 的 TSX 文件路径不被允许：${file}`);
+	const abs = join(dirReal, ...file.split("/"));
+	let entry;
+	try {
+		entry = await lstat(abs);
+	} catch {
+		entry = null;
+	}
+	if (entry) {
+		if (entry.isSymbolicLink()) throw new Error(`画框源文件不能是符号链接：${file}`);
+		if (!entry.isFile()) throw new Error(`画框源文件不是普通文件：${file}`);
+		if (entry.size > MAX_DESIGN_FRAME_SOURCE_BYTES) throw new Error(`画框源文件超过大小上限：${file}`);
+		const real = await realpath(abs);
+		if (!isInside(dirReal, real) || !sameResolvedPath(real, abs)) {
+			throw new Error(`画框源文件不在设计目录内：${file}`);
+		}
+	}
+	return {
+		directory: dirReal,
+		frame: { id: frame.id, file, title: frame.title, width: frame.width, height: frame.height },
+	};
+}
+
+function isErrnoCode(error: unknown, code: string): boolean {
+	return Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === code);
+}
+
+function designNameInput(input: unknown): unknown {
+	if (typeof input === "string") return input;
+	if (input && typeof input === "object" && !Array.isArray(input)) return (input as Record<string, unknown>).name;
+	return input;
+}
+
+/** 规范化用户输入：补 `.vetd`、折叠空白，并拒绝遍历 / 设备名 / 非法字符。 */
+function normalizeNewDesignName(input: unknown): string {
+	const value = designNameInput(input);
+	if (typeof value !== "string") throw new Error("请输入设计名称");
+	let text = value.normalize("NFC");
+	if (/[\u0000-\u001f\u007f]/.test(text)) throw new Error("设计名称不能包含控制字符");
+	if (/[<>:"/\\|?*]/.test(text)) throw new Error("设计名称不能包含 < > : \" / \\ | ? * 等字符");
+	text = text.trim().replace(/\s+/g, " ");
+	if (!text) throw new Error("设计名称不能为空");
+	if (/\.vetd$/i.test(text)) text = text.slice(0, -5);
+	const stem = text.trim();
+	if (!stem) throw new Error("设计名称不能为空");
+	if (stem === "." || stem === ".." || stem.includes("..")) throw new Error("设计名称不能包含 .. 路径片段");
+	if (stem.startsWith(".") || stem.endsWith(".")) throw new Error("设计名称不能以点开头或结尾");
+	if (/^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])(?:\..*)?$/i.test(stem)) {
+		throw new Error("设计名称不能使用 Windows 设备名");
+	}
+	const name = `${stem}.vetd`;
+	if (name.length > MAX_NEW_DESIGN_NAME) throw new Error(`设计名称过长（最多 ${MAX_NEW_DESIGN_NAME} 个字符，含 .vetd）`);
+	if (!validDesignName(name)) throw new Error("设计名称无效（必须是一级 .vetd 目录名）");
+	return name;
+}
+
+const STARTER_FRAME_SOURCE = `export const frame = { width: 1440, height: 900, title: "开始页" };
+
+const tips = [
+	{ label: "编辑画框", text: "修改 frames/home.tsx 的文案与布局，预览会重新编译并刷新。" },
+	{ label: "添加画框", text: "在 design.json 的 frames 中追加一项，就能在画布上摆放新的页面。" },
+	{ label: "建立样式", text: "在根目录新建 theme.css，用 @theme 定义颜色、字体与品牌样式。" },
+];
+
+export default function HomeFrame() {
+	return (
+		<div className="min-h-screen bg-slate-50 text-slate-900 antialiased">
+			<div className="mx-auto flex min-h-screen max-w-6xl flex-col justify-center gap-10 px-12 py-16">
+				<header className="flex items-center gap-3 text-sm text-slate-500">
+					<span className="inline-flex size-9 items-center justify-center rounded-xl bg-blue-600 text-base font-semibold text-white shadow-sm">F</span>
+					<span>FloWork 设计画布</span>
+					<span className="ml-auto rounded-full border border-slate-200 bg-white px-3 py-1 text-xs">本地 React 画框</span>
+				</header>
+				<div className="grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">
+					<section className="rounded-3xl border border-slate-200 bg-white p-10 shadow-sm">
+						<p className="text-xs font-medium tracking-[0.18em] text-blue-600">你好，欢迎回来</p>
+						<h1 className="mt-4 text-4xl font-semibold tracking-tight text-slate-900">从这里开始你的第一张设计稿。</h1>
+						<p className="mt-4 max-w-2xl text-base leading-relaxed text-slate-600">
+							这是一个可以直接编辑的 React 画框。修改{" "}
+							<code className="rounded bg-slate-100 px-1.5 py-0.5 text-[13px] text-slate-700">frames/home.tsx</code>
+							{" "}里的文字和布局，右侧预览会重新编译。
+						</p>
+						<div className="mt-8 flex flex-wrap gap-3">
+							<button className="rounded-full bg-blue-600 px-5 py-2.5 text-sm font-medium text-white shadow-sm">开始编辑</button>
+							<button className="rounded-full border border-slate-200 bg-white px-5 py-2.5 text-sm font-medium text-slate-700">查看示例</button>
+						</div>
+						<div className="mt-10 grid gap-3 sm:grid-cols-3">
+							<div className="rounded-2xl bg-slate-50 p-4">
+								<p className="text-xs text-slate-500">画框尺寸</p>
+								<p className="mt-1 text-lg font-semibold">1440 × 900</p>
+							</div>
+							<div className="rounded-2xl bg-slate-50 p-4">
+								<p className="text-xs text-slate-500">样式方案</p>
+								<p className="mt-1 text-lg font-semibold">Tailwind CSS</p>
+							</div>
+							<div className="rounded-2xl bg-slate-50 p-4">
+								<p className="text-xs text-slate-500">运行方式</p>
+								<p className="mt-1 text-lg font-semibold">离线编译</p>
+							</div>
+						</div>
+					</section>
+					<aside className="flex flex-col gap-4">
+						{tips.map((tip) => (
+							<article key={tip.label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+								<h2 className="text-sm font-semibold text-slate-900">{tip.label}</h2>
+								<p className="mt-2 text-sm leading-relaxed text-slate-600">{tip.text}</p>
+							</article>
+						))}
+					</aside>
+				</div>
+				<footer className="flex items-center justify-between text-xs text-slate-400">
+					<span>提示：所有内容都保存在本地 .vetd 目录中。</span>
+					<span>FloWork Design</span>
+				</footer>
+			</div>
+		</div>
+	);
+}
+`;
+
+async function cleanupNewDesignDir(rootReal: string, dirAbs: string): Promise<void> {
+	try {
+		const real = await realpath(dirAbs);
+		if (isInside(rootReal, real) && sameResolvedPath(real, dirAbs)) await rm(real, { recursive: true, force: true });
+	} catch {
+		// 清理失败不覆盖原始错误；用户仍能看到创建失败的原因。
+	}
+}
+
+/**
+ * 在项目根目录独占创建一个可用的 `.vetd` 设计：`design.json`、`frames/home.tsx`。
+ * 同名目录已存在时绝不覆盖，只返回友好错误。
+ */
+export async function createDesignDocument(root: unknown, input: unknown): Promise<{ name: string; frameId: string }> {
+	const rootReal = await resolveProjectRoot(root);
+	const name = normalizeNewDesignName(input);
+	const dirAbs = join(rootReal, name);
+	if (!isInside(rootReal, dirAbs) || relative(rootReal, dirAbs).split(sep).includes("..")) {
+		throw new Error(`设计目录不在项目目录内：${name}`);
+	}
+	try {
+		await mkdir(dirAbs);
+	} catch (error) {
+		if (isErrnoCode(error, "EEXIST")) throw new Error(`设计已存在，请换一个名称：${name}`);
+		if (isErrnoCode(error, "EACCES") || isErrnoCode(error, "EPERM")) {
+			throw new Error(`无法在项目目录中创建设计（权限不足）：${name}`);
+		}
+		throw error;
+	}
+
+	let dirReal: string;
+	try {
+		dirReal = await realpath(dirAbs);
+		if (!isInside(rootReal, dirReal) || !sameResolvedPath(dirReal, dirAbs)) {
+			throw new Error(`设计目录路径校验失败：${name}`);
+		}
+		await mkdir(join(dirReal, "frames"));
+		const manifest = {
+			version: 1,
+			type: "vetta-design",
+			canvas: { x: 0, y: 0, zoom: 1 },
+			frames: [{
+				id: STARTER_FRAME_ID,
+				file: STARTER_FRAME_FILE,
+				x: 0,
+				y: 0,
+				width: STARTER_WIDTH,
+				height: STARTER_HEIGHT,
+				title: "开始页",
+				radius: 12,
+			}],
+		};
+		await writeFile(join(dirReal, "design.json"), `${JSON.stringify(manifest, null, "\t")}\n`, { encoding: "utf8", flag: "wx" });
+		await writeFile(join(dirReal, "frames", "home.tsx"), STARTER_FRAME_SOURCE, { encoding: "utf8", flag: "wx" });
+		// 复用只读通道的 manifest / 路径 / 链接校验，确认刚写出的设计真实可用。
+		const target = await readDesignFrameTarget(rootReal, name, STARTER_FRAME_ID);
+		return { name, frameId: target.frame.id };
+	} catch (error) {
+		await cleanupNewDesignDir(rootReal, dirAbs);
+		throw error;
+	}
 }
 
 /** 读取一张有界快照图片并转成 data URL；只允许设计目录 `.snapshots` 内的普通文件。 */

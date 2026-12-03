@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import type { SlashCommand } from "@shared/protocol";
+import { DESIGN_SKILL_COMMAND } from "@shared/design";
 import { api } from "../../api/client";
 import { useApp } from "../../store";
 import { useBrowserOcclusion } from "../../lib/browser";
@@ -52,7 +53,9 @@ export function useSlashMenu(text: string): SlashMenuState {
 		const q = query.toLowerCase();
 		return commands
 			.filter((c) => c.name.toLowerCase().includes(q) || (q.length > 0 && c.description?.toLowerCase().includes(q)))
-			.sort((a, b) => Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q)))
+			.sort((a, b) => q
+				? Number(!a.name.toLowerCase().startsWith(q)) - Number(!b.name.toLowerCase().startsWith(q))
+				: Number(`/${b.name}` === DESIGN_SKILL_COMMAND) - Number(`/${a.name}` === DESIGN_SKILL_COMMAND))
 			.slice(0, 12);
 	}, [commands, query]);
 

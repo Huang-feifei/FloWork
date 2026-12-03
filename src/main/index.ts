@@ -7,6 +7,7 @@ import appPackage from "../../package.json";
 import { windowColor } from "@shared/window-colors";
 import { Backend } from "../core/backend";
 import { BrowserManager } from "./browser";
+import { registerDesignPreviewScheme } from "./design-preview";
 import { registerIpc, RENDERER_CLIENT_ID } from "./ipc";
 import { logError, logLine, currentLogFile } from "./log";
 import { runSmokeTest } from "./smoke";
@@ -31,6 +32,8 @@ if (!primaryInstance) {
 	logLine("main", "已有 FloWork 实例在运行，本次启动退出");
 	app.exit(0);
 }
+registerDesignPreviewScheme();
+
 let mainWindow: BrowserWindow | undefined;
 /** 渲染进程连续崩溃次数：只用于阻止「重载→再崩」的无限弹框循环 */
 let rendererCrashes = 0;
@@ -101,6 +104,11 @@ const backend = new Backend({
 		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
 		return result.canceled ? null : (result.filePaths[0] ?? null);
 	},
+	pickTransferFile: async () => {
+		const options = { title: "选择要上传的文件", properties: ["openFile" as const] };
+		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+		return result.canceled ? null : result.filePaths[0] ?? null;
+	},
 	pickDatabaseFile: async () => {
 		const options = { properties: ["openFile" as const], filters: [{ name: "SQLite 数据库", extensions: ["db", "sqlite", "sqlite3", "db3"] }, { name: "所有文件", extensions: ["*"] }] };
 		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
@@ -140,7 +148,7 @@ const backend = new Backend({
  * 回收渲染进程名下的会话。
  *
  * 界面重载或崩溃后，渲染进程里的 handleId 全部作废；不释放的话 worker 会一直在后台跑，
- * 用户再也看不到它、也不能中断它。终端不在此列（由 backend.releaseClient 内部保留）。
+ * 用户再也看不到它、也不能中断它。独立终端一并回收，项目默认终端仍保留。
  */
 async function releaseRendererClient(reason: string): Promise<void> {
 	try {
@@ -237,7 +245,11 @@ function createWindow(show = true): BrowserWindow {
 
 	win.on("closed", () => {
 		browsers.delete(win);
-		if (mainWindow === win) mainWindow = undefined;
+		if (mainWindow === win) {
+			mainWindow = undefined;
+			// macOS may keep the backend alive and reopen a fresh renderer later.
+			void releaseRendererClient("窗口已关闭");
+		}
 	});
 	return win;
 }

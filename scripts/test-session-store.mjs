@@ -22,7 +22,7 @@ globalThis.window = { floworkTransport: {
 try {
 	const bundle = join(work, "store.mjs");
 	await build({
-		stdin: { contents: 'export { useApp } from "./src/renderer/src/store.ts"; export { emptySlice, pickSlice, reduceEvent } from "./src/renderer/src/session-slice.ts";', resolveDir: root },
+		stdin: { contents: 'export { useApp } from "./src/renderer/src/store.ts"; export { useDesignWorkspace } from "./src/renderer/src/lib/design-selection.ts"; export { emptySlice, pickSlice, reduceEvent } from "./src/renderer/src/session-slice.ts";', resolveDir: root },
 		bundle: true, platform: "node", format: "esm", packages: "external", outfile: bundle, logLevel: "silent",
 		tsconfig: join(root, "tsconfig.renderer.json"), define: { "import.meta.env.DEV": "false" },
 		plugins: [{ name: "ui-effects", setup(b) {
@@ -37,7 +37,7 @@ try {
 			b.onLoad({ filter: /.*/, namespace: "stub" }, (a) => ({ contents: stubs[a.path] }));
 		} }],
 	});
-	const { useApp: store, emptySlice, pickSlice, reduceEvent } = await import(pathToFileURL(bundle).href);
+	const { useApp: store, useDesignWorkspace, emptySlice, pickSlice, reduceEvent } = await import(pathToFileURL(bundle).href);
 	const state = (id) => ({ sessionId: id, sessionFile: `/${id}.jsonl`, cwd: "/project", thinkingLevel: "off" });
 	const setup = () => {
 		requests.length = 0;
@@ -60,6 +60,24 @@ try {
 		requests.splice(requests.indexOf(request), 1);
 		return request;
 	};
+	setup();
+	useDesignWorkspace.getState().select("p", "已有设计.vetd", "home");
+	const skill = store.getState().sendPrompt("/skill:flowork-ui-design\n新建一个产品控制台");
+	const skillRequest = take("prompt");
+	assert.equal(store.getState().rightPanel, "design", "发送技能指令自动打开右侧设计面板");
+	assert.match(skillRequest.params.command.message, /^\/skill:flowork-ui-design 新建一个产品控制台/);
+	assert.match(skillRequest.params.command.message, /已有设计\.vetd/);
+	skillRequest.resolve({ disposition: "accepted" });
+	await skill;
+	const currentVersion = store.getState().filesVersion;
+	store.getState().applyPush({ type: "session_event", handleId: "A", event: { type: "tool_execution_end", toolCallId: "create-design", toolName: "flowork_design_create", isError: false,
+		result: { content: [], details: { name: "新建稿件.vetd", frameId: "home" } } } });
+	assert.deepEqual(useDesignWorkspace.getState().selected.p, { name: "新建稿件.vetd", frameId: "home" });
+	assert.equal(store.getState().filesVersion, currentVersion + 1);
+	store.setState({ projects: { projects: [{ id: "p", path: "/project", hostId: "remote" }], groups: [] }, rightPanel: "files" });
+	await store.getState().sendPrompt("/skill:flowork-ui-design 新建界面");
+	assert.equal(requests.length, 0, "远程会话不发送本地设计技能");
+	assert.equal(store.getState().rightPanel, "files");
 	for (const [action, command, result] of [
 		[() => store.getState().setModel({ provider: "test", id: "m" }), "set_model", { ...state("a"), model: { id: "m" } }],
 		[() => store.getState().setThinkingLevel("high"), "set_thinking_level", { ...state("a"), thinkingLevel: "high" }],

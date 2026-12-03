@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collectSessionFiles } from "../../lib/session-files";
 import { useApp } from "../../store";
 import { BrowserPanel } from "../browser/BrowserPanel";
@@ -12,11 +12,14 @@ import { ServerStatus } from "./ServerStatus";
 import { SessionFiles } from "./SessionFiles";
 import "./conversation-inspector.css";
 
+const DesignView = lazy(() => import("../design/DesignView").then(m => ({ default: m.DesignView })));
+
 const PANEL_TABS: readonly PanelTab[] = [
 	{ id: "files", label: "项目文件", hint: "浏览、搜索与引用项目文件", icon: "files" },
 	{ id: "execution", label: "执行树", hint: "查看任务步骤和工具输出", icon: "list-tree" },
 	{ id: "session", label: "会话文件", hint: "本会话读写过的文件", icon: "file-code" },
 	{ id: "browser", label: "内置浏览器", hint: "在会话旁浏览网页或预览 HTML", icon: "globe" },
+	{ id: "design", label: "设计画布", hint: "在会话旁查看和实时预览设计", icon: "palette" },
 	{ id: "memory", label: "项目记忆", hint: "查看和管理跨会话共享的项目约定与决策", icon: "file-code" },
 	{ id: "server", label: "服务器目录", hint: "浏览远端文件、上传和下载", icon: "folder-open", remoteOnly: true },
 	{ id: "services", label: "服务状态", hint: "查看远端负载、服务与端口", icon: "server", remoteOnly: true },
@@ -47,9 +50,9 @@ export function RightPanel() {
 	const setRightPanel = useApp((s) => s.setRightPanel);
 	const hasProject = useApp((s) => s.activeProjectId !== null);
 	const isRemote = useApp((s) => !!s.projects.projects.find((p) => p.id === s.activeProjectId)?.hostId);
-	const tabs = PANEL_TABS.filter((tab) => hasProject ? (tab.id !== "memory" || !isRemote) && (!tab.remoteOnly || isRemote) : tab.id === "browser");
-	// 本地项目里如果存着「服务器目录」，回退到项目文件
-	const active = ((panel === "server" || panel === "services") && !isRemote) || (panel === "memory" && isRemote) ? "files" : panel;
+	const tabs = PANEL_TABS.filter((tab) => hasProject ? ((tab.id !== "memory" && tab.id !== "design") || !isRemote) && (!tab.remoteOnly || isRemote) : tab.id === "browser");
+	// 项目切换后保存的工具页签可能不可用。
+	const active = panel && tabs.some(tab => tab.id === panel) ? panel : tabs[0]?.id ?? null;
 	const ref = useRef<HTMLElement>(null);
 	const [available, setAvailable] = useState(0);
 	const [ratio, setRatio] = useState(initialRatio);
@@ -67,12 +70,13 @@ export function RightPanel() {
 	}, [panel]);
 
 	if (!panel) return null;
-	const isBrowser = panel === "browser";
+	const isBrowser = active === "browser";
+	const resizable = isBrowser || active === "design";
 
 	return (
 		<aside ref={ref} id="conversation-tools" aria-label="右侧工具面板" className="fw-inspector fw-conversation-inspector relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-border"
-			style={{ width: isBrowser ? (available ? width : "48%") : active === "memory" ? 380 : active === "session" ? 286 : 300 }}>
-			{isBrowser && <div role="separator" aria-label="调整浏览器宽度" aria-orientation="vertical" tabIndex={0}
+			style={{ width: resizable ? (available ? width : "48%") : active === "memory" ? 380 : active === "session" ? 286 : 300 }}>
+			{resizable && <div role="separator" aria-label={isBrowser ? "调整浏览器宽度" : "调整设计面板宽度"} aria-orientation="vertical" tabIndex={0}
 				aria-valuemin={Math.round(Math.min(360, available * 0.45))} aria-valuemax={Math.round(Math.max(0, available - 380))} aria-valuenow={width}
 				className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-primary/40 focus:bg-primary/40 focus:outline-none"
 				onPointerDown={(event) => {
@@ -120,6 +124,7 @@ export function RightPanel() {
 			{active === "services" && isRemote && <ServerStatus />}
 			{active === "session" && <SessionFiles />}
 			{isBrowser && <BrowserPanel />}
+			{active === "design" && <Suspense fallback={<p className="p-3 text-muted">正在加载设计…</p>}><DesignView compact /></Suspense>}
 		</aside>
 	);
 }

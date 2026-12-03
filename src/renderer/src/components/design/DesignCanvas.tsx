@@ -8,7 +8,7 @@ import { type CanvasSize, fitFrames, initialViewport, MAX_ZOOM, MIN_ZOOM, visibl
 type Source = { projectId: string; name: string };
 const IMAGE_SLOTS = 10;
 
-function Snapshot({ source, filename }: { source: Source; filename: string }) {
+export function Snapshot({ source, filename }: { source: Source; filename: string }) {
 	const [url, setUrl] = useState<string | null | undefined>();
 	useEffect(() => {
 		let active = true;
@@ -43,12 +43,11 @@ function Frame({ source, frame, zoom, selected, load }: { source: Source; frame:
 	);
 }
 
-export function DesignCanvas({ source, document }: { source: Source; document: DesignDocument }) {
+export function DesignCanvas({ source, document, selected, select }: { source: Source; document: DesignDocument; selected: string | null; select: (id: string) => void }) {
 	const { frames } = document;
 	const stage = useRef<HTMLDivElement>(null);
 	const [size, setSize] = useState<CanvasSize>({ width: 0, height: 0 });
 	const [customView, setView] = useState<DesignViewport | null>(null);
-	const [selected, select] = useState<string | null>(null);
 	const drag = useRef<{ id: number; x: number; y: number; frameId?: string; start: DesignViewport; moved: boolean } | null>(null);
 	const [dragging, setDragging] = useState(false);
 	useLayoutEffect(() => {

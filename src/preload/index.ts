@@ -5,6 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { type ElectronBridge, ELECTRON_CHANNELS } from "@shared/protocol";
 import { BROWSER_CHANNELS, type BrowserBridge, type BrowserState } from "@shared/browser";
+import { DESIGN_PREVIEW_CHANNELS, type DesignPreviewBridge, type DesignPreviewState } from "@shared/design";
 import { APP_UPDATE_CHANNELS, type AppUpdateBridge, type AppUpdateState } from "@shared/app-update";
 
 // 只做转发：跨 contextBridge 的载荷一律是 JSON 字符串，解析在渲染进程侧做（见 api/transport.ts）。
@@ -42,6 +43,15 @@ const theme = {
 	set: (mode: "dark" | "light" | "system") => ipcRenderer.invoke(ELECTRON_CHANNELS.theme, mode) as Promise<void>,
 };
 
+const designPreview: DesignPreviewBridge = {
+	command: (command) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.command, command),
+	onState: (listener) => {
+		const handler = (_event: IpcRendererEvent, state: DesignPreviewState) => listener(state);
+		ipcRenderer.on(DESIGN_PREVIEW_CHANNELS.state, handler);
+		return () => ipcRenderer.off(DESIGN_PREVIEW_CHANNELS.state, handler);
+	},
+};
+contextBridge.exposeInMainWorld("floworkDesignPreview", designPreview);
 contextBridge.exposeInMainWorld("floworkBrowser", browser);
 contextBridge.exposeInMainWorld("floworkTransport", transport);
 contextBridge.exposeInMainWorld("floworkWindow", windowControls);

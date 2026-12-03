@@ -1,9 +1,8 @@
 /**
  * 真终端（PTY）：按项目目录维护长期存活的 shell。
  *
- * 与会话不同，终端按 cwd 归属；界面重载不会杀掉正在跑的命令。
- * 生命周期改为按 cwd 归属：同一个 cwd 复用同一个终端，项目被移除（projects.remove）
- * 或后端关闭（Backend.shutdown）时才结束。输出不回放，重连后界面只收到之后的数据。
+ * 默认同 cwd 复用，isolated 则始终起独立 shell，不参与默认复用。
+ * 两种终端均按 cwd 归属；项目被移除或后端关闭时一起结束。输出不回放。
  */
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -41,6 +40,7 @@ interface TerminalEntry {
 	shell: string;
 	/** 所属远程主机；本地终端为 undefined */
 	hostId?: string;
+	isolated: boolean;
 	pty: IPty;
 }
 
@@ -87,18 +87,44 @@ export class TerminalManager {
 		private readonly emit: (push: BackendPush) => void,
 		/** 解析远程主机；未注入或找不到时远程终端不可用 */
 		private readonly resolveHost?: (id: string) => Promise<SshHost>,
+		private readonly onEnded?: (id: string) => void,
 	) {}
 
+	private generation = 0;
+	private closed = false;
+	private readonly hostGenerations = new Map<string, number>();
+
+	has(id: string): boolean {
+		return this.terminals.has(id);
+	}
+
+	/** Isolated panes cannot reattach after a renderer reload; do not leave their PTYs running invisibly. */
+	closeIsolated(): void {
+		this.generation += 1;
+		for (const entry of this.terminals.values()) if (entry.isolated) this.close({ terminalId: entry.id });
+	}
+
 	async open(params: TerminalOpenParams): Promise<TerminalOpenResult> {
+		if (this.closed) throw new Error("终端服务已关闭");
 		if (typeof params?.cwd !== "string" || !params.cwd.trim()) throw new Error("终端的工作目录不能为空");
+		const generation = this.generation;
+		const hostGeneration = params.hostId ? this.hostGenerations.get(params.hostId) : undefined;
+		const assertAttached = () => {
+			if (this.closed || (params.isolated === true && this.generation !== generation)) throw new Error("终端界面已重新加载，连接已取消");
+			if (params.hostId && this.hostGenerations.get(params.hostId) !== hostGeneration) throw new Error("主机连接配置已变更，连接已取消");
+		};
 		const host = params.hostId ? await this.resolveHost?.(params.hostId) : undefined;
+		assertAttached();
 		if (params.hostId && !host) throw new Error("远程主机不存在，可能已被删除");
 
 		if (host) {
 			const cwd = params.cwd.trim();
 			if (!cwd.startsWith("/")) throw new Error(`远程终端的工作目录必须是绝对路径：${cwd}`);
 			if (!(await remoteIsDirectory(host, cwd))) throw new Error(`远程目录不存在或不是文件夹：${cwd}`);
-			const existing = [...this.terminals.values()].find((entry) => entry.hostId === host.id && entry.cwd === cwd);
+			assertAttached();
+			const existing = params.isolated === true ? undefined : [...this.terminals.values()].find(
+				(entry) => !entry.isolated && entry.hostId === host.id && entry.cwd === cwd,
+			);
 			if (existing) return { terminalId: existing.id, shell: existing.shell, reused: true };
 			return this.spawnRemote(host, cwd, params);
 		}
@@ -107,8 +133,11 @@ export class TerminalManager {
 		if (!isAbsolute(params.cwd)) throw new Error(`终端的工作目录必须是绝对路径：${params.cwd}`);
 		const cwd = resolve(params.cwd);
 		if (!(await isDirectory(cwd))) throw new Error(`终端的工作目录不存在或不是文件夹：${cwd}`);
+		assertAttached();
 
-		const existing = [...this.terminals.values()].find((entry) => !entry.hostId && samePath(entry.cwd, cwd));
+		const existing = params.isolated === true ? undefined : [...this.terminals.values()].find(
+			(entry) => !entry.isolated && !entry.hostId && samePath(entry.cwd, cwd),
+		);
 		if (existing) return { terminalId: existing.id, shell: existing.shell, reused: true };
 
 		const { path: shell, args } = resolveShell();
@@ -128,7 +157,7 @@ export class TerminalManager {
 		} catch (error) {
 			throw new Error(`无法启动 shell（${shell}）：${error instanceof Error ? error.message : String(error)}`);
 		}
-		return this.attach({ id, cwd, shell, pty: child });
+		return this.attach({ id, cwd, shell, isolated: params.isolated === true, pty: child });
 	}
 
 	/** 远程终端：直接 spawn `ssh -tt`，远程侧 cd 到项目目录后起登录 shell */
@@ -151,17 +180,20 @@ export class TerminalManager {
 		} catch (error) {
 			throw new Error(`无法连接远程主机（${host.user ? `${host.user}@` : ""}${host.host}）：${error instanceof Error ? error.message : String(error)}`);
 		}
-		return this.attach({ id, cwd, shell: `ssh ${host.user ? `${host.user}@` : ""}${host.host}`, hostId: host.id, pty: child });
+		return this.attach({ id, cwd, shell: `ssh ${host.user ? `${host.user}@` : ""}${host.host}`, hostId: host.id, isolated: params.isolated === true, pty: child });
 	}
 
 	/** 登记终端并挂上输出 / 退出回调 */
 	private attach(entry: TerminalEntry): TerminalOpenResult {
 		this.terminals.set(entry.id, entry);
-		entry.pty.onData((data) => this.emit({ type: "terminal_data", terminalId: entry.id, data }));
+		entry.pty.onData((data) => {
+			if (this.terminals.get(entry.id) === entry) this.emit({ type: "terminal_data", terminalId: entry.id, data });
+		});
 		entry.pty.onExit(({ exitCode }) => {
 			// 已显式 close 的终端不在表里：那条路径由调用方负责，这里只处理自行退出（exit、崩溃）
 			if (this.terminals.get(entry.id) !== entry) return;
 			this.terminals.delete(entry.id);
+			this.onEnded?.(entry.id);
 			this.emit({ type: "terminal_exit", terminalId: entry.id, code: exitCode });
 		});
 		return { terminalId: entry.id, shell: entry.shell, reused: false };
@@ -193,6 +225,7 @@ export class TerminalManager {
 		if (!entry) return null;
 		this.terminals.delete(entry.id);
 		this.kill(entry);
+		this.onEnded?.(entry.id);
 		return null;
 	}
 
@@ -201,25 +234,24 @@ export class TerminalManager {
 		for (const entry of [...this.terminals.values()]) {
 			if (entry.hostId !== hostId) continue;
 			if (hostId ? entry.cwd !== cwd : !samePath(entry.cwd, cwd)) continue;
-			this.terminals.delete(entry.id);
-			this.kill(entry);
+			this.close({ terminalId: entry.id });
 		}
 	}
 
-	/** 远程主机被移除时关闭它名下的所有终端 */
+	/** 主机被移除或切换连接目标时，不允许晚到的请求挂接旧连接。 */
 	closeByHost(hostId: string): void {
+		this.hostGenerations.set(hostId, (this.hostGenerations.get(hostId) ?? 0) + 1);
 		for (const entry of [...this.terminals.values()]) {
 			if (entry.hostId !== hostId) continue;
-			this.terminals.delete(entry.id);
-			this.kill(entry);
+			this.close({ terminalId: entry.id });
 		}
 	}
 
 	/** 后端关闭：结束所有终端，避免留下孤儿 shell */
 	closeAll(): void {
-		const entries = [...this.terminals.values()];
-		this.terminals.clear();
-		for (const entry of entries) this.kill(entry);
+		this.closed = true;
+		this.generation += 1;
+		for (const entry of this.terminals.values()) this.close({ terminalId: entry.id });
 	}
 
 	private kill(entry: TerminalEntry): void {

@@ -1,17 +1,18 @@
 /**
  * 服务状态：远程主机的只读监控面板——负载 / 内存 / 磁盘、systemd 服务单元、
  * 监听端口、失败单元与最近的错误日志。支持手动刷新与自动刷新（默认 10 秒）。
- * 面板关闭时组件卸载，定时器随之停止，不会在后台持续跑 SSH。
+ * 面板关闭或页面隐藏时停止定时刷新；只在可见时读取。
  * 外观按 Apple 体系：资源收进白卡片，子页签用分段控件，占用条按阈值换色（绿 / 琥珀 / 红）。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { HostMonitorSnapshot } from "@shared/protocol";
-import { api, errorText } from "../../api/client";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HostMonitorSnapshot, SshHost } from "@shared/protocol";
+import { REMOTE_MONITOR_REFRESH_MS, sameMonitorHostConfig, type RemoteMonitorReading } from "@shared/remote-monitor";
+import { api, errorText, hostKeyErrorHost } from "../../api/client";
 import { useApp } from "../../store";
 import { Icon } from "../Icon";
 import { Button, Segmented, Toggle } from "../ui";
 
-const REFRESH_MS = 10_000;
+type MonitorSnapshot = HostMonitorSnapshot & Partial<RemoteMonitorReading>;
 
 function percentTone(percent: number): string {
 	if (percent >= 90) return "text-err";
@@ -39,43 +40,70 @@ function Section({ title, right, children }: { title: string; right?: React.Reac
 export function ServerStatus() {
 	const hostId = useApp((s) => s.projects.projects.find((p) => p.id === s.activeProjectId)?.hostId ?? null);
 	const host = useApp((s) => s.hosts.find((h) => h.id === hostId));
-	const [snapshot, setSnapshot] = useState<HostMonitorSnapshot | null>(null);
+	const [auto, setAuto] = useState(true);
+	const [scope, setScope] = useState({ host, revision: 0 });
+	// Reset synchronously on config changes without putting SSH fields into a React key.
+	if (!sameMonitorHostConfig(scope.host, host)) setScope({ host, revision: scope.revision + 1 });
+	if (!hostId) return <div className="px-3 py-3 text-[12.5px] text-muted">当前项目不是远程项目，没有服务器状态。</div>;
+	if (!scope.host) return <div className="px-3 py-3 text-[12.5px] text-muted">未找到当前项目的远程主机配置。</div>;
+	return <ServerStatusForHost key={scope.revision} host={scope.host} auto={auto} onAutoChange={setAuto} />;
+}
+
+function ServerStatusForHost({ host, auto, onAutoChange }: { host: SshHost; auto: boolean; onAutoChange: (auto: boolean) => void }) {
+	const hostLabel = host.name || `${host.user ? `${host.user}@` : ""}${host.host}`;
+	const [snapshot, setSnapshot] = useState<MonitorSnapshot | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
-	const [auto, setAuto] = useState(true);
 	const [tab, setTab] = useState<"services" | "ports" | "logs">("services");
 	const [filter, setFilter] = useState("");
-	const inFlight = useRef(false);
+	const inFlight = useRef<symbol | null>(null);
 
 	const refresh = useCallback(async () => {
-		if (!hostId || inFlight.current) return;
-		inFlight.current = true;
+		if (document.hidden || inFlight.current) return;
+		const request = Symbol();
+		const isCurrent = () => {
+			if (inFlight.current !== request) return false;
+			const latest = useApp.getState();
+			return latest.projects.projects.find((project) => project.id === latest.activeProjectId)?.hostId === host.id
+				&& sameMonitorHostConfig(host, latest.hosts.find((item) => item.id === host.id));
+		};
+		inFlight.current = request;
 		setLoading(true);
 		try {
-			const next = await api.server.monitor(hostId);
+			const next = await api.server.monitor(host.id);
+			if (!isCurrent()) return;
 			setSnapshot(next);
 			setError(null);
-		} catch (e) {
-			setError(errorText(e));
+		} catch (cause) {
+			if (isCurrent()) setError(hostKeyErrorHost(cause) === host.id ? errorText(cause) : "读取服务器状态失败，请检查 SSH 连接或稍后重试。");
 		} finally {
-			inFlight.current = false;
-			setLoading(false);
+			if (inFlight.current === request) {
+				inFlight.current = null;
+				setLoading(false);
+			}
 		}
-	}, [hostId]);
+	}, [host]);
 
-	// 切换主机时清空旧数据并立即取一次
-	useEffect(() => {
-		setSnapshot(null);
-		setError(null);
-		void refresh();
-	}, [hostId, refresh]);
+	useLayoutEffect(() => () => { inFlight.current = null; }, []);
+	// Preserve the initial read for a newly opened host, even when periodic refresh is disabled.
+	useEffect(() => { void refresh(); }, [refresh]);
 
-	// 自动刷新
 	useEffect(() => {
-		if (!auto || !hostId) return;
-		const timer = setInterval(() => void refresh(), REFRESH_MS);
-		return () => clearInterval(timer);
-	}, [auto, hostId, refresh]);
+		if (!auto) return;
+		const schedule = () => setInterval(() => void refresh(), REMOTE_MONITOR_REFRESH_MS);
+		let timer = document.hidden ? undefined : schedule();
+		const updateTimer = () => {
+			clearInterval(timer);
+			if (document.hidden) return;
+			void refresh();
+			timer = schedule();
+		};
+		document.addEventListener("visibilitychange", updateTimer);
+		return () => {
+			clearInterval(timer);
+			document.removeEventListener("visibilitychange", updateTimer);
+		};
+	}, [auto, refresh]);
 
 	const services = useMemo(() => {
 		const list = snapshot?.services ?? [];
@@ -89,23 +117,20 @@ export function ServerStatus() {
 		});
 	}, [snapshot, filter]);
 
-	if (!hostId) {
-		return <div className="px-3 py-3 text-[12.5px] text-muted">当前项目不是远程项目，没有服务器状态。</div>;
-	}
-
 	const mem = snapshot?.memory;
+	const memPercent = snapshot?.metrics ? snapshot.metrics.memoryPercent : mem?.totalMb ? mem.percent : null;
 	const failedCount = snapshot?.failed.length ?? 0;
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col text-[12.5px]">
 			{/* 顶部：刷新与自动刷新 */}
 			<div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2 text-[11.5px] text-muted">
-				<span className="truncate font-mono">{host ? host.name || `${host.user ? `${host.user}@` : ""}${host.host}` : "远程主机"}</span>
+				<span className="truncate font-mono">{hostLabel}</span>
 				<div className="flex-1" />
 				{snapshot && <span className="shrink-0 tabular-nums text-faint">{new Date(snapshot.probedAt).toLocaleTimeString()}</span>}
 				<span className="flex shrink-0 items-center gap-1.5">
 					自动
-					<Toggle on={auto} onChange={setAuto} title="每 10 秒自动刷新" />
+					<Toggle on={auto} onChange={onAutoChange} title="每 10 秒自动刷新" />
 				</span>
 				<Button size="sm" variant="ghost" className="h-7 px-2 text-[11.5px]" onClick={() => void refresh()} disabled={loading}>
 					<Icon name="refresh" className="size-3.5" />
@@ -114,8 +139,8 @@ export function ServerStatus() {
 			</div>
 
 			<div className="min-h-0 flex-1 overflow-y-auto">
-				{error && <div className="px-3 py-2 text-err">{error}</div>}
-				{!error && !snapshot && <div className="px-3 py-2 text-muted">正在读取服务器状态…</div>}
+				{error && <div role="status" className="px-3 py-2 text-err">{error}{snapshot && " 当前显示上次成功读数（已过期）。"}</div>}
+				{!error && !snapshot && <div className="px-3 py-2 text-muted">{loading ? "正在读取服务器状态…" : "尚未读取服务器状态。"}</div>}
 
 				{snapshot && (
 					<>
@@ -134,39 +159,45 @@ export function ServerStatus() {
 										{snapshot.cores > 0 ? ` · ${snapshot.cores} 核` : ""}
 									</span>
 								</div>
-								{mem && mem.totalMb > 0 && (
+								<div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-muted">
+									<span>CPU · {snapshot.metrics?.cpuPercent == null ? "不可得" : `${snapshot.metrics.cpuPercent}%`}</span>
+									<span title="包含连接及远端命令耗时，不是网络 RTT">SSH 采集耗时 · {snapshot.metrics?.latencyMs == null ? "不可得" : snapshot.metrics.latencyMs < 1 ? "<1 ms" : `${Math.round(snapshot.metrics.latencyMs)} ms`}</span>
+								</div>
+								{mem && memPercent != null ? (
 									<div className="mt-2.5">
 										<div className="flex items-center gap-2">
 											<span className="w-12 shrink-0 text-muted">内存</span>
-											<span className={`shrink-0 font-medium tabular-nums ${percentTone(mem.percent)}`}>{mem.percent}%</span>
+											<span className={`shrink-0 font-medium tabular-nums ${percentTone(memPercent)}`}>{memPercent}%</span>
 											<span className="min-w-0 flex-1 truncate text-right text-[11px] text-faint">
 												{mem.usedMb} / {mem.totalMb} MB（可用 {mem.availableMb} MB）
 											</span>
 										</div>
 										<div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
 											<div
-												className={`h-full rounded-full ${bar(mem.percent)}`}
-												style={{ width: `${Math.min(100, mem.percent)}%` }}
+												className={`h-full rounded-full ${bar(memPercent)}`}
+												style={{ width: `${Math.min(100, memPercent)}%` }}
 											/>
 										</div>
 									</div>
-								)}
+								) : <div className="mt-2 text-muted">内存 · 不可得</div>}
+								{snapshot.disks.length === 0 && <div className="mt-2 text-muted">磁盘 · 不可得</div>}
 								{snapshot.disks.map((disk) => {
-									const pct = Number.parseInt(disk.percent, 10) || 0;
+									const value = /^\d+%$/.test(disk.percent) ? Number.parseInt(disk.percent, 10) : NaN;
+									const pct = Number.isSafeInteger(value) ? value : null;
 									return (
 										<div key={disk.mount} className="mt-2.5">
 											<div className="flex items-center gap-2">
 												<span className="term w-12 shrink-0 truncate text-muted" title={disk.mount}>
 													{disk.mount}
 												</span>
-												<span className={`shrink-0 font-medium tabular-nums ${percentTone(pct)}`}>{disk.percent}</span>
+												<span className={`shrink-0 font-medium tabular-nums ${pct === null ? "text-muted" : percentTone(pct)}`}>{pct === null ? "不可得" : disk.percent}</span>
 												<span className="min-w-0 flex-1 truncate text-right text-[11px] text-faint">
 													{disk.used} / {disk.size}（可用 {disk.free}）
 												</span>
 											</div>
-											<div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
+											{pct !== null && <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-panel-2">
 												<div className={`h-full rounded-full ${bar(pct)}`} style={{ width: `${Math.min(100, pct)}%` }} />
-											</div>
+											</div>}
 										</div>
 									);
 								})}

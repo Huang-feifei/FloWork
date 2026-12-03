@@ -8,6 +8,7 @@
  */
 import { create } from "zustand";
 import { displayUserText } from "@shared/skill-text";
+import { createdDesignFromDetails, DESIGN_CREATE_TOOL, DESIGN_SKILL_COMMAND, designSkillArgs } from "@shared/design";
 import {
 	type AppInfo,
 	type ApprovalDecision,
@@ -30,6 +31,7 @@ import {
 import { api, errorText, setHostKeyChangedHandler } from "./api/client";
 import { askConfirm } from "./components/ConfirmDialog";
 import { disposeTerminal } from "./components/terminal/terminal-disposer";
+import { useDesignWorkspace } from "./lib/design-selection";
 import { getRecentCwds } from "./lib/recent";
 import { buildTree } from "./lib/session-tree";
 import { emptySlice, pickSlice, reduceEvent, type SessionSlice, waitingCount } from "./session-slice";
@@ -62,8 +64,8 @@ export interface Notice {
 }
 
 export type View = "welcome" | "chat" | "review" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
-export type RemoteSection = "hosts" | "recent" | "terminal";
-export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser" | "memory";
+export type RemoteSection = "hosts" | "recent" | "terminal" | "files" | "forwards" | "monitor";
+export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser" | "memory" | "design";
 export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "appearance" | "raw";
 /** 命令面板的初始分类：全部 / 命令 / 文件 / 会话 */
 export type PaletteMode = "all" | "commands" | "files" | "sessions";
@@ -284,7 +286,7 @@ function storedRecentRemoteHosts(): Record<string, number> {
 
 function storedPanel(key = PANEL_KEY): RightPanel | null {
 	const v = localStorage.getItem(key);
-	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" || v === "memory" ? v : null;
+	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" || v === "memory" || v === "design" ? v : null;
 }
 
 export function canToggleRightPanel(s: Pick<AppState, "view" | "activeProjectId" | "rightPanel" | "lastRightPanel">): boolean {
@@ -621,7 +623,13 @@ export const useApp = create<AppState>()((set, get) => {
 				}
 				return;
 			case "tool_execution_end": {
-				if (isActive && ["write", "edit", "bash", "powershell"].includes(event.toolName)) get().refreshFiles();
+				if (isActive && !event.isError && event.toolName === DESIGN_CREATE_TOOL && pid && !project(pid)?.hostId) {
+					const design = createdDesignFromDetails(event.result.details);
+					if (design) {
+						useDesignWorkspace.getState().select(pid, design.name, design.frameId);
+						get().refreshFiles();
+					}
+				} else if (isActive && ["write", "edit", "bash", "powershell"].includes(event.toolName)) get().refreshFiles();
 				const hostKey = event.isError ? hostKeyChangedHost(JSON.stringify(event.result ?? "")) : null;
 				if (hostKey) set({ hostKeyPrompt: hostKey });
 				return;
@@ -1211,9 +1219,24 @@ export const useApp = create<AppState>()((set, get) => {
 		},
 
 		async sendPrompt(text, images, streamingBehavior) {
-			const message = text.trim();
+			let message = text.trim();
 			// 允许只带图片、不带文字的消息
 			if (!message && !(images && images.length > 0)) return;
+			const args = designSkillArgs(message);
+			if (args !== undefined) {
+				const state = get();
+				const target = state.activeProjectId ? project(state.activeProjectId) : undefined;
+				if (!target || target.hostId || state.state?.ops) {
+					state.pushNotice("warning", "设计技能仅支持已打开的本地项目。");
+					return;
+				}
+				if (!state.handleId) return;
+				const selected = useDesignWorkspace.getState().selected[target.id];
+				const context = selected ? `\n\n[当前画布选择，仅供参考；如用户要求新建，不修改此稿] ${JSON.stringify(selected)}` : "";
+				// pi 的技能分隔符是空格；允许用户在命令后换行描述需求。
+				message = args || context ? `${DESIGN_SKILL_COMMAND} ${args}${context}` : DESIGN_SKILL_COMMAND;
+				state.setRightPanel("design");
+			}
 			await active((h) => api.session(h, { type: "prompt", message, images, streamingBehavior }));
 		},
 
@@ -1304,7 +1327,7 @@ export const useApp = create<AppState>()((set, get) => {
 			}
 			const remote = s.projects.projects.some((project) => project.id === s.activeProjectId && !!project.hostId);
 			const panel = s.lastRightPanel;
-			s.setRightPanel((panel === "server" || panel === "services") && !remote ? "files" : panel);
+			s.setRightPanel((panel === "server" || panel === "services") && !remote || (panel === "memory" || panel === "design") && remote ? "files" : panel);
 		},
 
 		toggleRail() {

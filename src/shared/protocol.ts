@@ -17,6 +17,10 @@ import type { DatabaseMethods } from "./database";
 import type { ProjectMemoryMethods } from "./project-memory";
 import type { DesignMethods } from "./design";
 import type { ModelMetadataResult } from "./model-metadata";
+import type { PortForwardMethods } from "./port-forward";
+import type { RemoteMonitorEntry } from "./remote-monitor";
+import type { SftpTransferJob } from "./sftp-transfer";
+import type { TerminalExtrasMethods } from "./terminal-extras";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export const THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -777,7 +781,7 @@ export interface GeneratedImage {
 	edited: boolean;
 }
 
-export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods {
+export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, PortForwardMethods, TerminalExtrasMethods {
 	"app.info": { params: undefined; result: AppInfo };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */
@@ -861,6 +865,13 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 	"server.exportToLocal": { params: { hostId: string; path: string; targetPath: string }; result: { size: number } };
 	/** 服务器状态快照（只读）：负载 / 内存 / 磁盘 / 服务单元 / 监听端口 / 失败与日志 */
 	"server.monitor": { params: { hostId: string }; result: HostMonitorSnapshot };
+	"monitor.snapshots": { params: { hostIds: string[] }; result: RemoteMonitorEntry[] };
+	"transfers.list": { params: undefined; result: SftpTransferJob[] };
+	"transfers.pickUpload": { params: { hostId: string; remoteDir: string }; result: SftpTransferJob | null };
+	"transfers.pickDownload": { params: { hostId: string; remotePath: string }; result: SftpTransferJob | null };
+	"transfers.copy": { params: { hostId: string; source: string; targetDir: string }; result: SftpTransferJob };
+	"transfers.cancel": { params: { id: string }; result: SftpTransferJob };
+	"transfers.retry": { params: { id: string }; result: SftpTransferJob };
 	"service.send": { params: ServiceCommand; result: unknown };
 	"session.open": { params: { cwd: string; sessionPath?: string; approvalMode?: ApprovalMode }; result: { handleId: string; state: SessionState } };
 	"session.send": { params: { handleId: string; command: SessionCommand }; result: unknown };
@@ -870,7 +881,7 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 	"auth.answer": { params: { flowId: string; promptId: string; value?: string; cancel?: boolean }; result: null };
 	"auth.cancel": { params: { flowId: string }; result: null };
 	/** 打开真终端（PTY）；同一 cwd 已有存活终端时复用，reused 为 true */
-	"terminal.open": { params: { cwd: string; cols: number; rows: number; /** 远程主机；不传为本地终端 */ hostId?: string }; result: { terminalId: string; shell: string; reused: boolean } };
+	"terminal.open": { params: { cwd: string; cols: number; rows: number; /** null 明确指定本地；省略时兼容旧项目推断 */ hostId?: string | null; isolated?: boolean }; result: { terminalId: string; shell: string; reused: boolean } };
 	"terminal.write": { params: { terminalId: string; data: string }; result: null };
 	"terminal.resize": { params: { terminalId: string; cols: number; rows: number }; result: null };
 	"terminal.close": { params: { terminalId: string }; result: null };
@@ -916,6 +927,7 @@ export type BackendPush =
 	/** 技能 / 扩展变化，设置页与斜杠命令列表应刷新 */
 	| { type: "resources_changed" }
 	/** 终端输出；不做回放，重连后只收到之后的数据 */
+	| { type: "terminal_host_reset"; hostId: string }
 	| { type: "terminal_data"; terminalId: string; data: string }
 	| { type: "terminal_exit"; terminalId: string; code: number };
 

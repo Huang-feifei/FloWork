@@ -37,6 +37,7 @@ import {
 import { readSubagentSettings } from "@shared/subagent-settings";
 import { toChatMessage, toContentBlocks, toModelInfo, toSessionEvents, toSessionState, toTree } from "./adapter";
 import { createCompactionExtension } from "./compaction";
+import { createDesignSkillExtension, DESIGN_SKILL_FILE } from "./design-skill";
 import { ExtensionUI } from "./extension-ui";
 import { type ApprovalRequest, createFloworkExtension } from "./flowork-extension";
 import { BackupLog, createOpsExtension, type OpsTarget, probeHostProfile } from "./ops-tools";
@@ -181,7 +182,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
-			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension());
+			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension(), createDesignSkillExtension());
 			if (subagentSettings.enabled) {
 				extensionFactories.push(createSubagentExtension({ getModelRuntime: () => this.session.modelRuntime, controls: this.subagentControls }, subagentSettings));
 			}
@@ -189,7 +190,7 @@ export class SessionHost {
 		const services = await createAgentSessionServices({
 			cwd,
 			settingsManager,
-			resourceLoaderOptions: { extensionFactories },
+			resourceLoaderOptions: { extensionFactories, additionalSkillPaths: ops ? undefined : [DESIGN_SKILL_FILE] },
 		});
 		return {
 			...(await createAgentSessionFromServices({

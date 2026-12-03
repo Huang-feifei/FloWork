@@ -13,6 +13,7 @@ files:
   - out/main/**
   - out/preload/**
   - out/renderer/**
+  - resources/skills/flowork-ui-design/SKILL.md
   - package.json
 
 asar: true
