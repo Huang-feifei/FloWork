@@ -336,6 +336,16 @@ export function AppearanceTab() {
 						)}
 					</Section>
 
+					<Section title="会话背景">
+						<div className="flex items-center gap-3">
+							<div className="min-w-0 flex-1">
+								<div className="text-[14px]">新会话底纹</div>
+								<p className="mt-1 text-[12.5px] leading-relaxed text-muted">仅用于空白的本地会话；提高对比度时自动隐藏。</p>
+							</div>
+							<Toggle title="新会话底纹" on={appearance.sessionTexture} onChange={(sessionTexture) => setAppearance({ sessionTexture })} />
+						</div>
+					</Section>
+
 					{/* 辅助功能 */}
 					<Section title="辅助功能" hint="只影响本机界面，不改变会话与模型行为。">
 						<div className="space-y-3">

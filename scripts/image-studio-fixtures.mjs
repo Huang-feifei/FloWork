@@ -133,7 +133,8 @@ async function verifyImageStudio({ models, prompt, png, results, previews, suppl
 		await waitState("generating");
 		check(calls.length === before + 1, "没有且仅有一次生成请求");
 		const payload = calls.at(-1);
-		check(payload.model === model.key && payload.size === size && payload.prompt.trim() === prompt && payload.count === count, "生成请求未使用所选模型、尺寸、提示词或张数");
+		check(payload.model === model.key && payload.size === size && payload.prompt.trim() === prompt && payload.count === 1, "未使用所选参数发出单张请求");
+		if (count > 1) await waitFor(() => stage().textContent.includes(`正在生成第 1/${count} 张`), "未显示多图生成进度");
 		if (reference) check(payload.reference?.mimeType === "image/png" && payload.reference?.dataBase64 === png, "生成请求缺少所选参考图");
 		else check(!payload.reference, "不支持参考图的模型收到了参考图");
 		check(editor().matches(":disabled") && unavailable(submit()), "生成期间未禁用输入或提交");
@@ -154,6 +155,7 @@ async function verifyImageStudio({ models, prompt, png, results, previews, suppl
 		view: "imagegen", images: [], imageModels: models, imageBusy: false,
 		loadImages: async () => { store.setState({ imageModels: models }); },
 		generateImages: async input => {
+			check(!request, "上一张尚未返回就开始请求下一张");
 			calls.push(input);
 			store.setState({ imageBusy: true });
 			try { return await new Promise((resolve, reject) => { request = { resolve, reject }; }); }
@@ -231,13 +233,18 @@ async function verifyImageStudio({ models, prompt, png, results, previews, suppl
 		await waitFor(() => advanced.getAttribute("aria-expanded") === "false", "高级设置无法收起");
 		check(advanced.textContent.includes("参考图默认质量"), "收起后没有显示当前质量");
 
+		const inlineBounds = stageImages()[0].getBoundingClientRect();
+		check(stage().getBoundingClientRect().height <= 400 && inlineBounds.height <= 380 && inlineBounds.width <= 640, "普通预览超过紧凑尺寸");
+		check(getComputedStyle(stageImages()[0]).objectFit === "contain", "缩小后的普通预览没有保持图片比例");
 		const fullscreen = buttonNamed("全屏预览", main());
 		fullscreen.focus();
 		fullscreen.click();
 		const previewDialog = await waitFor(() => find("dialog:modal"), "未打开全屏预览");
 		const previewBounds = previewDialog.getBoundingClientRect();
 		check(Math.abs(previewBounds.height - innerHeight) < 2 && Math.abs(previewBounds.width - innerWidth) < 2, "全屏预览没有覆盖窗口");
-		check(previewDialog.querySelector("img").src.endsWith(previews[1]), "全屏预览没有使用当前图片");
+		const fullscreenImage = previewDialog.querySelector("img");
+		check(fullscreenImage.src.endsWith(previews[1]), "全屏预览没有使用当前图片");
+		check(fullscreenImage.getBoundingClientRect().height > inlineBounds.height, "全屏预览被普通预览的高度限制");
 		buttonNamed("关闭预览", previewDialog).click();
 		await waitFor(() => !previewDialog.open && document.activeElement === fullscreen, "关闭预览后未恢复焦点");
 		find('[aria-label="全屏预览图片"]').click();
@@ -277,43 +284,59 @@ async function verifyImageStudio({ models, prompt, png, results, previews, suppl
 		await waitState("ready");
 		check(editor().value === prompt && find('img[alt="参考图预览"]'), "切回生图页后草稿或参考图丢失");
 
+		const summary = () => find('.fw-studio-shortfall [role="status"]')?.textContent;
+		const supplementButton = count => buttonNamed(`补生成 ${count} 张`, main());
+		const batchCount = () => [...(find(".fw-studio-filmstrip")?.children ?? [])].find(group => group.textContent.startsWith("本次结果"))?.querySelectorAll("button").length ?? 0;
+		const waitForImageRequest = async (total, originalInput) => {
+			await waitFor(() => calls.length === total && request, "未按顺序请求下一张图");
+			check(JSON.stringify(calls.at(-1)) === JSON.stringify(originalInput), "每张图未沿用同一批的参数或一次请求了多张");
+		};
+
+		buttonNamed("2 张", main()).click();
+		await waitFor(() => name(submit()) === "生成 2 张", "未选中 2 张");
+		await begin(models[1], selected.dataset.imageSize, true, true, 2);
+		const afterFirst = calls.length;
+		const twoInput = calls.at(-1);
+		resolveCall(null, supplements[0]);
+		await waitForImageRequest(afterFirst + 1, twoInput);
+		await waitFor(() => batchCount() === 1 && stage().textContent.includes("正在生成第 2/2 张") && unavailable(submit()), "未在第二张生成中展示进度或第一张结果");
+		resolveCall(null, supplements[1]);
+		await waitState("ready");
+		await waitFor(() => batchCount() === 2 && !summary(), "点击一次未得到两张结果");
+		check(calls.length === afterFirst + 1, "生成两张后仍发送额外请求");
+
 		buttonNamed("4 张", main()).click();
 		await waitFor(() => name(submit()) === "生成 4 张", "未选中 4 张");
 		await begin(models[1], selected.dataset.imageSize, true, true, 4);
 		const originalInput = calls.at(-1);
-		const beforeSupplement = calls.length;
+		const afterBatchStart = calls.length;
 		resolveCall(null, { ...results[0], model: originalInput.model, size: originalInput.size, edited: true });
+		await waitForImageRequest(afterBatchStart + 1, originalInput);
+		resolveCall(new Error("模拟第二张失败"));
 		await waitState("ready");
-		const summary = () => find('.fw-studio-shortfall [role="status"]')?.textContent;
-		const supplementButton = count => buttonNamed(`补生成 ${count} 张`, main());
-		const batchCount = () => find(".fw-studio-filmstrip .fw-studio-thumbnails")?.querySelectorAll("button").length;
-		await waitFor(() => summary()?.includes("请求 4 张，已收到 1 张") && supplementButton(3) && batchCount() === 1, "少返回没有显示缺少张数、补图入口或原结果");
-		check(calls.length === beforeSupplement, "少返回后未经点击自动发起补图");
+		await waitFor(() => summary()?.includes("计划 4 张，已收到 1 张") && supplementButton(3) && batchCount() === 1 && find('.fw-studio-shortfall [role="alert"]')?.textContent.includes("第 2 张未完成"), "某张失败后没有保留成功结果或显示补图入口");
+		const beforeSupplement = calls.length;
+		check(beforeSupplement === afterBatchStart + 1, "遇到失败仍继续请求");
 
 		// 改动表单后补图，仍必须用上一批的参数，每次请求一张。
 		setText(draft);
 		await setModel(models[0]);
 		buttonNamed("2 张", main()).click();
-		const waitForSupplementRequest = async total => {
-			await waitFor(() => calls.length === total && request, "未按顺序请求补图");
-			const payload = calls.at(-1);
-			check(payload.count === 1 && payload.model === originalInput.model && payload.prompt === originalInput.prompt && payload.size === originalInput.size && payload.quality === originalInput.quality && JSON.stringify(payload.reference) === JSON.stringify(originalInput.reference), "补图未使用原批的参数或请求了多张");
-		};
 		const startSupplement = supplementButton(3);
 		startSupplement.click();
 		startSupplement.click();
-		await waitForSupplementRequest(beforeSupplement + 1);
+		await waitForImageRequest(beforeSupplement + 1, originalInput);
 		await waitState("generating");
-		check(unavailable(submit()), "补图期间仍可开始另一批");
+		check(unavailable(submit()) && stage().textContent.includes("正在补生成第 2/4 张"), "补图期间没有显示剩余进度或仍可开始另一批");
 		resolveCall(null, results[1]);
-		await waitForSupplementRequest(beforeSupplement + 2);
+		await waitForImageRequest(beforeSupplement + 2, originalInput);
 		resolveCall(new Error("模拟补图失败"));
 		await waitFor(() => summary()?.includes("已收到 2 张") && supplementButton(2) && batchCount() === 2 && find('.fw-studio-shortfall [role="alert"]')?.textContent.includes("模拟补图失败"), "补图失败后未保留已成功的图、提示原因或更新缺少张数");
 		check(calls.length === beforeSupplement + 2, "补图失败后仍继续调用服务商");
 		supplementButton(2).click();
-		await waitForSupplementRequest(beforeSupplement + 3);
+		await waitForImageRequest(beforeSupplement + 3, originalInput);
 		resolveCall(null, supplements[0]);
-		await waitForSupplementRequest(beforeSupplement + 4);
+		await waitForImageRequest(beforeSupplement + 4, originalInput);
 		resolveCall(null, supplements[1]);
 		await waitFor(() => !summary() && batchCount() === 4 && stage().dataset.state === "ready", "补图完成后未合并本批结果或清除少图提示");
 		check(editor().value === draft && choice().value === models[0].key, "补图不应覆盖当前表单");

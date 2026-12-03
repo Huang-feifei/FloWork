@@ -78,6 +78,7 @@ export function CommandPalette() {
 				{ icon: "cpu", label: "配置模型…", key: "Ctrl+M", when: true, run: () => s.setView("settings", "custom") },
 				{ icon: "square-terminal", label: inRemote ? "切换远程终端" : "切换终端面板", key: "Ctrl+`", when: true, run: s.toggleTerminalSurface },
 				{ icon: "database", label: "打开数据库工作台", when: true, run: () => s.setView("database") },
+				{ icon: "palette", label: "打开设计画布", when: true, run: () => s.setView("design") },
 				{ icon: "settings", label: "打开设置", when: true, run: () => s.setView("settings") },
 				{ icon: "messages", label: "回到会话", when: true, run: () => s.setView("chat") },
 				{ icon: "globe", label: "打开内置浏览器", when: true, run: () => s.openRightPanel("browser") },

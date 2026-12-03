@@ -55,13 +55,16 @@
 	background: color-mix(in srgb, var(--color-bg) 58%, var(--color-sidebar));
 }
 
+/* 普通预览不占满右栏；重新生成时保留同样的画布高度。 */
+.fw-studio-stage[data-has-image="true"] { max-height: 400px; }
+
 .fw-studio-stage[data-state="idle"] {
 	background-image: linear-gradient(to right, var(--color-border) 1px, transparent 1px), linear-gradient(to bottom, var(--color-border) 1px, transparent 1px);
 	background-size: 28px 28px;
 }
 
 .fw-studio-result { position: absolute; inset: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); padding: 10px; cursor: zoom-in; }
-.fw-studio-result img { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.fw-studio-result img { width: 100%; max-width: 640px; height: 100%; min-height: 0; justify-self: center; object-fit: contain; }
 .fw-studio-result:focus-visible { outline: 2px solid var(--fw-ink-button); outline-offset: -3px; }
 .fw-studio-placeholder { display: grid; max-width: 330px; justify-items: center; gap: 8px; padding: 20px; border-radius: 6px; background: var(--color-bg); color: var(--color-muted); text-align: center; }
 .fw-studio-placeholder h3 { color: var(--color-fg); font-size: 20px; font-weight: 660; letter-spacing: -.02em; }

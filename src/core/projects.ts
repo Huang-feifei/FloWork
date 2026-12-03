@@ -190,6 +190,11 @@ export class ProjectStore {
 		}).then((r) => r.state);
 	}
 
+	/** 仅读登记信息；不探测其他项目的磁盘状态。 */
+	async findById(id: string): Promise<Project | undefined> {
+		return (await this.load()).projects.find((p) => p.id === id);
+	}
+
 	/** 按路径查找项目（用于把 root 映射回所属主机） */
 	async findByPath(path: string): Promise<Project | undefined> {
 		const state = await this.load();

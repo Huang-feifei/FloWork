@@ -18,11 +18,12 @@ import { WelcomeView } from "./components/welcome/WelcomeView";
 import { RightPanel } from "./components/panels/RightPanel";
 import { WorkbenchEmpty } from "./components/PageHeading";
 
-// 设置、数据库、图片和评审不是首屏必需内容，按需加载，避免把它们的依赖带进启动 chunk。
+// 独立工作区按需加载，避免把非首屏依赖带进启动 chunk。
 const SettingsView = lazy(() => import("./components/settings/SettingsView").then((m) => ({ default: m.SettingsView })));
 const DatabaseView = lazy(() => import("./components/database/DatabaseView").then((m) => ({ default: m.DatabaseView })));
 const ImageStudio = lazy(() => import("./components/imagegen/ImageStudio").then((m) => ({ default: m.ImageStudio })));
 const ImageLibrary = lazy(() => import("./components/imagegen/ImageLibrary").then((m) => ({ default: m.ImageLibrary })));
+const DesignView = lazy(() => import("./components/design/DesignView").then((m) => ({ default: m.DesignView })));
 const ReviewView = lazy(() => import("./components/review/ReviewView").then((m) => ({ default: m.ReviewView })));
 const BottomPanel = lazy(() => import("./components/terminal/BottomPanel").then((m) => ({ default: m.BottomPanel })));
 const RemoteWorkspace = lazy(() => import("./components/terminal/RemoteWorkspace").then((m) => ({ default: m.RemoteWorkspace })));
@@ -112,6 +113,10 @@ export function App() {
 							) : view === "gallery" ? (
 								<Suspense fallback={<ViewFallback />}>
 									<ImageLibrary />
+								</Suspense>
+							) : view === "design" ? (
+								<Suspense fallback={<ViewFallback />}>
+									<DesignView />
 								</Suspense>
 							) : view === "review" ? (
 								<Suspense fallback={<ViewFallback />}>

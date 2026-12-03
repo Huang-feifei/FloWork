@@ -146,8 +146,7 @@ function Welcome() {
 	if (isOps) return <OpsWelcome />;
 	return (
 		<div className="fw-session-empty fw-session-start">
-			<div className="fw-session-empty-mark" aria-hidden="true"><Icon name="sparkles" className="size-6" /></div>
-			<div className="fw-session-eyebrow">你的 AI 开发工作台</div>
+			<div className="fw-session-eyebrow"><Icon name="sparkles" className="size-3.5" /> 新会话</div>
 			<h2>想构建些什么？</h2>
 			<div className="fw-session-intro text-muted">
 				{models.length === 0 ? (
@@ -167,10 +166,9 @@ function Welcome() {
 					{ icon: "square-pen", title: "实现功能", detail: "把想法变成可用代码", prompt: "我想在当前项目中实现一个新功能，请先和我确认需求：" },
 					{ icon: "git-compare", title: "检查代码", detail: "发现问题与改进机会", prompt: "请检查当前项目的代码，找出潜在问题，并给出改进建议，暂时不要修改文件。" },
 				] as const).map((item) => (
-					<button key={item.title} type="button" onClick={() => insertIntoPrompt(item.prompt)} className="fw-session-starter">
-						<Icon name={item.icon} className="size-4" />
-						<span><strong>{item.title}</strong><small>{item.detail}</small></span>
-						<Icon name="chevron-right" className="fw-starter-arrow size-3.5" />
+					<button key={item.title} type="button" title={item.detail} onClick={() => insertIntoPrompt(item.prompt)} className="fw-session-starter">
+						<Icon name={item.icon} className="size-3.5" />
+						<span>{item.title}</span>
 					</button>
 				))}
 			</div>
@@ -677,7 +675,11 @@ export function TerminalView() {
 	const streaming = useApp((s) => s.streaming);
 	const isRunning = useApp((s) => s.isRunning);
 	const pendingCount = useApp((s) => waitingCount(s));
+	const canShowStarter = useApp((s) => s.state?.messageCount === 0 && !s.state.ops
+		&& (!s.state.trust || s.state.trust.state === "not_needed" || s.state.trust.decided));
 	const abort = useApp((s) => s.abort);
+	const empty = messages.length === 0 && !streaming;
+	const starter = empty && canShowStarter && !connecting && !isRunning && pendingCount === 0;
 	const scrollRef = useRef<HTMLDivElement>(null);
 	const contentRef = useRef<HTMLDivElement>(null);
 	/** 是否跟随最新输出（用户上滚查看历史时置 false） */
@@ -759,12 +761,13 @@ export function TerminalView() {
 		<div className="fw-session-workbench flex min-h-0 flex-1 flex-col">
 			<SessionHeader />
 			<div className="flex min-h-0 flex-1">
-				<div className="fw-conversation relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<div className="fw-conversation relative flex min-h-0 min-w-0 flex-1 flex-col" data-session-starter={starter || undefined}>
+					{starter && <div className="fw-session-texture" aria-hidden="true" />}
 					<FilePreview />
-					<div className="relative min-h-0 flex-1">
-						<div ref={scrollRef} onScroll={onScroll} className={`fw-session-scroll h-full overflow-y-auto text-[14px] ${messages.length === 0 && !streaming ? "fw-session-scroll-empty" : ""}`}>
+					<div className="fw-session-feed relative flex min-h-0 flex-1 flex-col">
+						<div ref={scrollRef} onScroll={onScroll} className={`fw-session-scroll min-h-0 flex-1 overflow-y-auto text-[14px] ${empty ? "fw-session-scroll-empty" : ""}`}>
 							<div ref={contentRef} className="fw-session-column flex flex-col gap-5">
-								{messages.length === 0 && !streaming && <Welcome />}
+								{empty && <Welcome />}
 								<TrustBanner />
 								<PlanBoard />
 								{connecting ? (
@@ -784,7 +787,7 @@ export function TerminalView() {
 							</button>
 						)}
 					</div>
-					<div className="fw-composer-dock shrink-0">
+					<div className="fw-composer-dock relative shrink-0">
 						<div className="fw-session-column min-w-0">
 							<RunningLine />
 							<ExtWidgets placement="aboveEditor" />

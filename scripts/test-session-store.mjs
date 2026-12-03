@@ -225,7 +225,23 @@ try {
 	store.setState({ state: state("saved") }); confirmDraft(true); await savedDraft;
 	assert.equal(requests.length, 0);
 	assert.ok(store.getState().projectHandles.p.includes("A"));
-	console.log("SESSION STORE REGRESSION OK（跨标签、延迟响应、批量/单条删除、取消、状态复核、失败保留、草稿关闭）");
+	// 图片已落盘但刷新失败：返回真实成功的图，不误报生成失败，不重发生成请求。
+	setup();
+	store.setState({ images: [{ id: "previous.png" }] });
+	const createdImage = { id: "created.png" };
+	const pendingImage = store.getState().generateImages({ prompt: "隔离测试", count: 1 });
+	const generateRequest = requests.shift();
+	assert.equal(generateRequest?.method, "images.generate");
+	generateRequest.resolve([createdImage]);
+	await new Promise(resolve => setImmediate(resolve));
+	const listRequest = requests.shift();
+	assert.equal(listRequest?.method, "images.list");
+	listRequest.reject(new Error("模拟列表读取失败"));
+	assert.deepEqual(await pendingImage, [createdImage]);
+	assert.deepEqual(store.getState().images.map(({ id }) => id), ["created.png", "previous.png"]);
+	assert.equal(store.getState().imageBusy, false);
+	assert.equal(requests.length, 0);
+	console.log("SESSION STORE REGRESSION OK（跨标签、延迟响应、批量/单条删除、取消、状态复核、失败保留、草稿关闭、图片刷新降级）");
 } finally {
 	rmSync(work, { recursive: true, force: true });
 	delete globalThis.window;

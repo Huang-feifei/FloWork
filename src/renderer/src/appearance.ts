@@ -34,6 +34,8 @@ export interface Appearance {
 	bgBlur: number;
 	/** 壁纸浓度（0.2–1）：越低壁纸越淡、面板越实；实现为壁纸上方一层薄膜的浓度，不是壁纸自身的 opacity */
 	bgOpacity: number;
+	/** 本地新会话中的装饰性底纹 */
+	sessionTexture: boolean;
 	/** 提高对比度 */
 	contrast: boolean;
 	/** 减少动态效果 */
@@ -94,6 +96,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 	bgImage: "",
 	bgBlur: 0,
 	bgOpacity: 1,
+	sessionTexture: true,
 	contrast: false,
 	reducedMotion: false,
 	largeSidebarIcons: false,
@@ -130,6 +133,7 @@ export function normalizeAppearance(value: Partial<Appearance> | null | undefine
 		bgImage: typeof v.bgImage === "string" ? v.bgImage : "",
 		bgBlur: Math.round(num(v.bgBlur, 0, 40, DEFAULT_APPEARANCE.bgBlur)),
 		bgOpacity: Math.round(num(v.bgOpacity, 0.2, 1, DEFAULT_APPEARANCE.bgOpacity) * 100) / 100,
+		sessionTexture: v.sessionTexture !== false,
 		contrast: v.contrast === true,
 		reducedMotion: v.reducedMotion === true,
 		largeSidebarIcons: v.largeSidebarIcons === true,
@@ -180,6 +184,7 @@ export function applyAppearance(appearance: Appearance): Appearance {
 	set("codeSize", next.codeSize === DEFAULT_APPEARANCE.codeSize ? undefined : String(next.codeSize));
 	// 图片还没从 IndexedDB 读出来时先退回系统壁纸，读到后再切到图片
 	set("bg", next.bg === "image" ? (next.bgImage ? "image" : undefined) : next.bg === "solid" ? "solid" : undefined);
+	set("sessionTexture", next.sessionTexture ? undefined : "off");
 	set("contrast", next.contrast ? "high" : undefined);
 	set("motion", next.reducedMotion ? "reduced" : undefined);
 	set("sidebarIcons", next.largeSidebarIcons ? "lg" : undefined);

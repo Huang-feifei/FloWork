@@ -12,7 +12,8 @@ import "./image-studio.css";
 const COUNTS = [1, 2, 4];
 
 type BatchInput = BackendMethods["images.generate"]["params"] & { count: number };
-type Shortfall = { input: BatchInput; missing: number; error?: string };
+type Shortfall = { input: BatchInput; missing: number; error: string };
+type BatchProgress = { current: number; total: number; supplementing: boolean };
 
 /** 缓存里的图片按需读成 data URL（生成历史不大，单张读一次即可） */
 export function useImagePreview(id: string) {
@@ -78,7 +79,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 	const [error, setError] = useState("");
 	const [createdIds, setCreatedIds] = useState<string[]>([]);
 	const [shortfall, setShortfall] = useState<Shortfall>();
-	const [supplementing, setSupplementing] = useState(false);
+	const [progress, setProgress] = useState<BatchProgress>();
 	const [selectedId, setSelectedId] = useState<string>();
 	const [attaching, setAttaching] = useState(false);
 	const fileRef = useRef<HTMLInputElement>(null);
@@ -97,7 +98,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 	}, [loadImages]);
 	useEffect(() => { if (active) void reload(); }, [active, reload]);
 
-	const busy = imageBusy || supplementing;
+	const busy = imageBusy || !!progress;
 	const model = imageModels.find((item) => item.key === modelKey) ?? imageModels[0];
 	const sizes = (model?.sizes ?? []).flatMap((value, _, presets) => normalizeImageSize(value, presets) ?? []);
 	const quickSizes = [...new Set(["", ...COMMON_IMAGE_SIZES.map(({ value }) => value), ...sizes])];
@@ -176,45 +177,38 @@ export function ImageStudio({ active }: { active: boolean }) {
 		promptRef.current?.focus();
 	}
 
-	async function run() {
-		if (running.current || readingReference.current || !canGenerate || !model) return;
+	async function generateBatch(input: BatchInput, existing?: string[]) {
+		if (running.current || readingReference.current || useApp.getState().imageBusy) return;
 		running.current = true;
 		setError("");
-		const input: BatchInput = { model: model.key, prompt: prompt.trim(), size, count,
-			quality: effectiveReference ? undefined : quality,
-			reference: effectiveReference ? { dataBase64: effectiveReference.data, mimeType: effectiveReference.mimeType } : undefined };
+		setShortfall(undefined);
+		let ids = existing ?? [];
+		if (!existing) setCreatedIds(ids);
 		try {
-			const result = await generateImages(input);
-			setCreatedIds(result.map((image) => image.id));
-			setSelectedId(result[0]?.id);
-			setShortfall(result.length < input.count ? { input, missing: input.count - result.length } : undefined);
-		} catch (cause) { setError(errorText(cause)); }
-		finally { running.current = false; }
-	}
-
-	async function supplement() {
-		if (!shortfall || running.current || readingReference.current || useApp.getState().imageBusy) return;
-		const { input } = shortfall;
-		let { missing } = shortfall;
-		running.current = true;
-		setSupplementing(true);
-		setError("");
-		setShortfall({ input, missing });
-		try {
-			// 一次点击只授权补足本批缺少的张数。逐张请求，遇到失败就停，不自动重试。
-			while (missing > 0) {
+			// 对只支持单图的兼容端点也有效；每张成功后立即加入结果，遇错停止，不自动重试。
+			while (ids.length < input.count) {
+				setProgress({ current: ids.length + 1, total: input.count, supplementing: !!existing });
 				const result = await generateImages({ ...input, count: 1 });
-				if (!result.length) throw new Error("服务商没有返回图片");
-				setCreatedIds((ids) => [...ids, ...result.map((image) => image.id)]);
-				missing -= result.length;
-				setShortfall(missing > 0 ? { input, missing } : undefined);
+				const first = result[0];
+				if (!first) throw new Error("服务商没有返回图片");
+				if (!ids.length) setSelectedId(first.id);
+				ids = [...ids, ...result.map((image) => image.id)];
+				setCreatedIds(ids);
 			}
 		} catch (cause) {
-			setShortfall({ input, missing, error: errorText(cause) });
+			if (input.count === 1) setError(errorText(cause));
+			else setShortfall({ input, missing: input.count - ids.length, error: errorText(cause) });
 		} finally {
 			running.current = false;
-			setSupplementing(false);
+			setProgress(undefined);
 		}
+	}
+
+	function run() {
+		if (!canGenerate || !model) return;
+		void generateBatch({ model: model.key, prompt: prompt.trim(), size, count,
+			quality: effectiveReference ? undefined : quality,
+			reference: effectiveReference ? { dataBase64: effectiveReference.data, mimeType: effectiveReference.mimeType } : undefined });
 	}
 
 	async function bringToChat(image: GeneratedImage) {
@@ -326,7 +320,8 @@ export function ImageStudio({ active }: { active: boolean }) {
 										})}
 									</div>
 									<p id="fw-studio-size-presets-hint" className="text-[11px] text-muted">尺寸是否支持以服务商为准。</p>
-									<div className="fw-studio-option-row"><span>数量</span><div className="fw-seg" role="group" aria-label="生成数量">{COUNTS.map((value) => <button key={value} type="button" aria-pressed={count === value} className={`fw-seg-item ${count === value ? "fw-seg-item-active" : ""}`} onClick={() => setCount(value)}>{value} 张</button>)}</div></div>
+									<div className="fw-studio-option-row"><span>数量</span><div className="fw-seg" role="group" aria-label="生成数量" aria-describedby={count > 1 ? "fw-studio-count-hint" : undefined}>{COUNTS.map((value) => <button key={value} type="button" aria-pressed={count === value} className={`fw-seg-item ${count === value ? "fw-seg-item-active" : ""}`} onClick={() => setCount(value)}>{value} 张</button>)}</div></div>
+									{count > 1 && <p id="fw-studio-count-hint" className="text-[11px] text-muted">将逐张生成，服务商可能按张计费。</p>}
 									<button type="button" className="fw-studio-advanced-toggle" aria-expanded={advancedOpen} aria-controls="fw-studio-advanced" onClick={() => setAdvancedOpen(!advancedOpen)}>
 										<Icon name={advancedOpen ? "chevron-down" : "chevron-right"} className="size-3.5" />
 										<span>高级设置</span>
@@ -368,13 +363,13 @@ export function ImageStudio({ active }: { active: boolean }) {
 					</header>
 					{shortfall && <div className="fw-studio-shortfall">
 						<div className="min-w-0 flex-1">
-							<p className="font-medium text-warn" role="status">本批请求 {shortfall.input.count} 张，已收到 {shortfall.input.count - shortfall.missing} 张</p>
-							<p id="fw-studio-shortfall-hint" className="text-[11.5px] text-muted">补图沿用本批参数，每张单独请求，可能另行计费。</p>
-							{shortfall.error && <p role="alert" className="mt-1 max-h-20 overflow-auto break-words text-[12px] text-err">补生成已停止：{shortfall.error}</p>}
+							<p className="font-medium text-warn" role="status">本批计划 {shortfall.input.count} 张，已收到 {shortfall.input.count - shortfall.missing} 张</p>
+							<p id="fw-studio-shortfall-hint" className="text-[11.5px] text-muted">补图沿用本批参数，只请求剩余张数，可能另行计费。</p>
+							<p role="alert" className="mt-1 max-h-20 overflow-auto break-words text-[12px] text-err">第 {shortfall.input.count - shortfall.missing + 1} 张未完成：{shortfall.error}</p>
 						</div>
-						<Button size="sm" disabled={busy || reading} aria-describedby="fw-studio-shortfall-hint" onClick={() => void supplement()}>{supplementing ? "补生成中…" : `补生成 ${shortfall.missing} 张`}</Button>
+						<Button size="sm" disabled={busy || reading} aria-describedby="fw-studio-shortfall-hint" onClick={() => void generateBatch(shortfall.input, createdIds)}>补生成 {shortfall.missing} 张</Button>
 					</div>}
-					<div className="fw-studio-stage" data-image-stage data-state={stage} aria-busy={busy}>
+					<div className="fw-studio-stage" data-image-stage data-state={stage} data-has-image={!!selected} aria-busy={busy}>
 						{selected ? (
 							preview?.url ? <button type="button" className="fw-studio-result" aria-label="全屏预览图片" aria-haspopup="dialog" onClick={() => fullscreenRef.current?.showModal()}>
 								<img src={preview.url} alt={selected.prompt} draggable={false} />
@@ -392,7 +387,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 						{busy && (
 							<div className={`fw-studio-stage-status ${selected ? "is-overlay" : ""}`} role="status">
 								<Icon name="refresh" className="size-4 animate-spin" />
-								<div><strong>{supplementing ? "正在补生成图片" : "正在生成图片"}</strong><p className="text-[12px] text-muted">等待模型返回结果。切换页面不会丢失本次任务。</p></div>
+								<div><strong>{progress && progress.total > 1 ? `正在${progress.supplementing ? "补生成" : "生成"}第 ${progress.current}/${progress.total} 张` : "正在生成图片"}</strong><p className="text-[12px] text-muted">等待模型返回结果。切换页面不会丢失本次任务。</p></div>
 							</div>
 						)}
 						{!busy && error && (
@@ -414,7 +409,7 @@ export function ImageStudio({ active }: { active: boolean }) {
 							</div>}
 						</div>
 					)}
-					{(batch.length > 1 || history.length > 0) && (
+					{(batch.length > 0 || history.length > 0) && (
 						<div className="fw-studio-filmstrip">
 							{batch.length > 0 && <div><h3>本次结果 · {batch.length} 张</h3><div className="fw-studio-thumbnails">{batch.map((image) => <ImageThumbnail key={image.id} image={image} selected={selected?.id === image.id} onSelect={() => setSelectedId(image.id)} />)}</div></div>}
 							{history.length > 0 && <div><h3>最近生成</h3><div className="fw-studio-thumbnails">{history.map((image) => <ImageThumbnail key={image.id} image={image} selected={selected?.id === image.id} onSelect={() => setSelectedId(image.id)} />)}</div></div>}

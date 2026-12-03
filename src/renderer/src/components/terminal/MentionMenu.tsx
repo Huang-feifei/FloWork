@@ -143,7 +143,7 @@ export function MentionMenu({
 				</span>
 				<span>↑↓ 选择 · Tab / Enter 补全 · Esc 关闭</span>
 			</div>
-			<div className="term max-h-72 overflow-y-auto py-1 text-[12.5px]">
+			<div className="term fw-mention-list max-h-72 overflow-y-auto py-1 text-[12.5px]">
 				{menu.items.map((item, i) => (
 					<button
 						type="button"

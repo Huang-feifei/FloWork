@@ -15,6 +15,7 @@
 
 import type { DatabaseMethods } from "./database";
 import type { ProjectMemoryMethods } from "./project-memory";
+import type { DesignMethods } from "./design";
 import type { ModelMetadataResult } from "./model-metadata";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -776,7 +777,7 @@ export interface GeneratedImage {
 	edited: boolean;
 }
 
-export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods {
+export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods {
 	"app.info": { params: undefined; result: AppInfo };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */

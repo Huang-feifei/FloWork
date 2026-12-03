@@ -95,6 +95,11 @@ export const api = {
 	revealWorkspaceEntry: (root: string, path: string) => call("workspace.reveal", { root, path }),
 	openTerminalAt: (root: string, path: string) => call("workspace.openTerminal", { root, path }),
 	servePreview: (root: string) => call("preview.serve", { root }),
+	design: {
+		list: (projectId: string) => call("design.list", { projectId }),
+		read: (projectId: string, name: string) => call("design.read", { projectId, name }),
+		thumbnail: (projectId: string, name: string, snapshot: string) => call("design.thumbnail", { projectId, name, snapshot }),
+	},
 
 	service: <C extends ServiceCommand>(command: C) => call("service.send", command) as Promise<CommandResult<C>>,
 

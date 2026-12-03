@@ -61,7 +61,7 @@ export interface Notice {
 	text: string;
 }
 
-export type View = "welcome" | "chat" | "review" | "settings" | "imagegen" | "gallery" | "database" | "remote";
+export type View = "welcome" | "chat" | "review" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
 export type RemoteSection = "hosts" | "recent" | "terminal";
 export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser" | "memory";
 export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "appearance" | "raw";
@@ -764,7 +764,14 @@ export const useApp = create<AppState>()((set, get) => {
 			set({ imageBusy: true });
 			try {
 				const created = await api.images.generate(input);
-				set({ images: await api.images.list() });
+				try {
+					set({ images: await api.images.list() });
+				} catch {
+					// 生成接口已确认保存，不能把刷新失败误报为生成失败并诱导重复请求。
+					const ids = new Set(created.map((image) => image.id));
+					set((s) => ({ images: [...created, ...s.images.filter((image) => !ids.has(image.id))] }));
+					get().pushNotice("warning", "图片已保存，暂时无法刷新图片库。");
+				}
 				return created;
 			} finally {
 				set({ imageBusy: false });

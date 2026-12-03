@@ -1,0 +1,37 @@
+.fw-design-view { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; background: var(--color-bg); }
+.fw-design-view > .fw-page-heading { border-bottom: 1px solid var(--color-border); }
+.fw-design-heading-detail { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.fw-design-select { width: clamp(140px, 22vw, 300px); height: 32px; padding-block: 0; }
+.fw-design-loading { display: grid; min-height: 0; flex: 1; place-items: center; color: var(--color-muted); }
+.fw-design-body { display: grid; flex: 1; min-height: 0; grid-template-columns: clamp(150px, 17vw, 238px) minmax(0, 1fr); }
+.fw-design-frames { display: flex; min-width: 0; min-height: 0; flex-direction: column; border-right: 1px solid var(--color-border); background: var(--color-sidebar); }
+.fw-design-list-heading { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 15px 8px; color: var(--color-muted); font-size: 11.5px; font-weight: 600; }
+.fw-design-list-heading > span:last-child { font-variant-numeric: tabular-nums; }
+.fw-design-frames ul { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 3px; padding: 3px 8px 12px; overflow: hidden auto; scrollbar-width: thin; scrollbar-color: var(--color-border-strong) transparent; }
+.fw-design-frames button { display: flex; width: 100%; min-width: 0; align-items: center; gap: 9px; padding: 8px; border: 1px solid transparent; border-radius: 8px; text-align: start; }
+.fw-design-frames button:hover { background: var(--color-panel-2); }
+.fw-design-frames button[aria-pressed="true"] { border-color: var(--color-border); background: var(--color-primary-soft); }
+.fw-design-frames button:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.fw-design-frames button > svg { color: var(--color-muted); }
+.fw-design-frames button > span { min-width: 0; }
+.fw-design-frames strong, .fw-design-frames small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fw-design-frames strong { color: var(--color-fg); font-size: 12px; font-weight: 550; }
+.fw-design-frames small { margin-top: 2px; color: var(--color-muted); font-size: 10.5px; }
+.fw-design-workspace { position: relative; min-width: 0; min-height: 0; }
+.fw-design-stage { position: absolute; inset: 0; overflow: clip; cursor: grab; touch-action: none; user-select: none; background-color: var(--color-bg); background-image: radial-gradient(var(--color-border-strong) .8px, transparent .8px); background-size: 24px 24px; }
+.fw-design-stage[data-dragging="true"] { cursor: grabbing; }
+.fw-design-stage:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.fw-design-world { position: absolute; inset: 0 auto auto 0; transform-origin: top left; }
+.fw-design-frame { position: absolute; }
+.fw-design-frame[data-selected="true"] { z-index: 1; }
+.fw-design-frame-caption { position: absolute; inset-inline-start: 0; display: flex; align-items: baseline; gap: 8px; color: var(--color-fg); font-size: 12px; font-weight: 600; pointer-events: none; transform-origin: bottom left; }
+.fw-design-frame-caption > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.fw-design-frame-caption > small { flex: none; color: var(--color-muted); font-size: 10px; font-weight: 400; }
+.fw-design-frame-surface { position: relative; width: 100%; height: 100%; overflow: hidden; outline-style: solid; outline-color: var(--color-border-strong); background: var(--color-panel-1); }
+.fw-design-frame[data-selected="true"] .fw-design-frame-surface { outline-color: var(--color-primary); }
+.fw-design-frame-surface img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.fw-design-frame-status { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; color: var(--color-muted); font-size: 24px; }
+.fw-design-toolbar { position: absolute; bottom: 18px; left: 50%; display: flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-surface-solid); box-shadow: 0 7px 28px -10px var(--color-shadow); transform: translateX(-50%); }
+.fw-design-toolbar button { width: 32px; padding-inline: 0; }
+.fw-design-toolbar output { min-width: 53px; color: var(--color-fg); text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+EOF

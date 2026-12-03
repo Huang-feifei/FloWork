@@ -20,6 +20,7 @@ import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
 import type { DatabaseBrowseParams, DatabaseInput, DatabaseQueryParams } from "@shared/database";
+import { designProjectRoot, listDesignDocuments, readDesignDocument, readDesignThumbnail } from "./design-documents";
 import { probeHostMonitor } from "./host-monitor";
 import { clearImages, generateImages, listImageModels, listImages, readImage, removeImage } from "./image-gen";
 import { mkdir, writeFile } from "node:fs/promises";
@@ -293,6 +294,21 @@ export class Backend {
 				const params = rawParams as BackendMethods["preview.serve"]["params"];
 				if (await this.hostOf(params.root)) throw new Error("远程项目暂不支持在浏览器中预览");
 				return this.preview.serve(params.root);
+			}
+			// ----- 只读 .vetd 设计画布：项目根来自已登记的本地项目 ID -----
+			case "design.list": {
+				const params = (rawParams ?? {}) as BackendMethods["design.list"]["params"];
+				return listDesignDocuments(await designProjectRoot(this.projects, params.projectId));
+			}
+			case "design.read": {
+				const params = (rawParams ?? {}) as BackendMethods["design.read"]["params"];
+				const root = await designProjectRoot(this.projects, params.projectId);
+				return readDesignDocument(root, params.name);
+			}
+			case "design.thumbnail": {
+				const params = (rawParams ?? {}) as BackendMethods["design.thumbnail"]["params"];
+				const root = await designProjectRoot(this.projects, params.projectId);
+				return readDesignThumbnail(root, params.name, params.snapshot);
 			}
 			// ----- 服务器目录：按 hostId + 绝对路径操作 -----
 			case "server.list": {

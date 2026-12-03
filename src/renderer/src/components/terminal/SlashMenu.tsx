@@ -73,7 +73,7 @@ export function SlashMenu({ menu, onPick }: { menu: SlashMenuState; onPick: (c: 
 	return (
 		<div className="fw-float absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-2xl">
 			<div className="border-b border-border px-4 py-2 text-[11.5px] text-muted">斜杠命令 · ↑↓ 选择 · Tab / Enter 补全 · Esc 关闭</div>
-			<div className="term max-h-72 overflow-y-auto py-1 text-[12.5px]">
+			<div className="term fw-slash-list max-h-72 overflow-y-auto py-1 text-[12.5px]">
 				{menu.matches.map((c, i) => (
 					<button
 						type="button"

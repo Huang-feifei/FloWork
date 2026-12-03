@@ -39,7 +39,7 @@
 .fw-session-workbench .fw-session-actions .fw-session-tools[aria-expanded="true"] { color: var(--fw-signal); background: color-mix(in srgb, var(--fw-ink-button) 10%, var(--color-term)); }
 .fw-session-change-count { border-radius: 4px; padding-inline: 4px; background: var(--color-panel-2); font: 11px/16px var(--font-mono); }
 
-.fw-session-workbench .fw-conversation { container-type: inline-size; }
+.fw-session-workbench .fw-conversation { container: session / size; }
 .fw-session-scroll { padding: 24px var(--fw-session-gutter) 18px; scrollbar-gutter: stable both-edges; }
 .fw-session-column { width: 100%; max-width: var(--fw-session-measure); margin-inline: auto; }
 .fw-session-workbench .fw-composer-dock { padding: 12px calc(var(--fw-session-gutter) + 8px) 10px; background: var(--color-bg); }
@@ -143,38 +143,42 @@
 .fw-session-empty h2 { margin-bottom: 5px; font-size: clamp(22px, 2.7vw, 31px); font-weight: 690; line-height: 1.3; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .fw-session-empty-path { color: var(--color-faint); font: 11px/1.55 var(--font-mono); }
 
-/* 空会话是一个居中的起点，不再把大标题留在左上角。 */
+/* 空白本地会话；窄高视口保留可滚动的引导和底部输入。 */
 .fw-session-scroll-empty { display: flex; flex-direction: column; }
-.fw-session-scroll-empty > .fw-session-column { margin-block: auto; padding-block: 24px 48px; }
-.fw-session-start { width: 100%; max-width: 680px; margin-inline: auto; padding: 0; text-align: center; }
-.fw-session-start .fw-session-empty-mark { color: var(--fw-signal); width: 56px; height: 56px; margin: 0 auto 20px; border: 1px solid color-mix(in srgb, var(--fw-signal) 23%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--fw-signal) 9%, var(--color-bg)); box-shadow: 0 0 48px -8px color-mix(in srgb, var(--fw-signal) 17%, transparent); }
-.fw-session-eyebrow { margin-bottom: 9px; color: var(--color-faint); font-size: 11px; letter-spacing: .12em; }
-.fw-session-start h2 { margin-bottom: 10px; font-size: clamp(24px, 3.5cqi, 34px); font-weight: 600; letter-spacing: -.04em; }
-.fw-session-intro { font-size: 12px; line-height: 1.8; }
-.fw-session-starters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-block: 30px 22px; text-align: start; }
-.fw-session-starter { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 16px 12px; border: 1px solid var(--color-border-strong); border-radius: 9px; background: color-mix(in srgb, var(--color-term) 55%, transparent); text-align: start; transition: border-color .15s, background .15s; }
-.fw-session-starter > svg { flex: none; margin-top: 3px; color: var(--color-muted); }
-.fw-session-starter > span { min-width: 0; }
-.fw-session-starter strong { display: block; color: var(--color-fg); font-size: 12px; font-weight: 550; }
-.fw-session-starter small { display: block; margin-top: 4px; color: var(--color-faint); font-size: 10px; line-height: 1.5; }
-.fw-session-starter .fw-starter-arrow { display: none; }
-.fw-session-starter:hover { background: var(--color-highlight); border-color: var(--fw-signal); }
-.fw-session-starter:hover > svg { color: var(--fw-signal); }
+.fw-session-scroll-empty > .fw-session-column { margin-block: auto; }
+.fw-session-start { width: 100%; max-width: 720px; padding: 0; }
+.fw-session-eyebrow { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--color-muted); font-size: 11.5px; }
+.fw-session-eyebrow svg { color: var(--fw-signal); }
+.fw-session-start h2 { margin-bottom: 5px; font-size: clamp(25px, 4cqi, 36px); font-weight: 650; }
+.fw-session-intro { font-size: 13px; line-height: 1.65; }
+.fw-session-starters { display: flex; flex-wrap: wrap; gap: 7px; margin-block: 16px 10px; }
+.fw-session-starter { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-panel-1); color: var(--color-fg); font-size: 12px; font-weight: 550; }
+.fw-session-starter > svg { flex: none; color: var(--color-muted); }
+.fw-session-starter:hover { background: var(--color-panel-2); border-color: var(--color-border-strong); }
 .fw-session-starter:focus-visible { outline: 2px solid var(--fw-signal); outline-offset: 2px; }
-.fw-session-start .fw-session-empty-path { display: flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; }
+.fw-session-start .fw-session-empty-path { display: flex; align-items: center; gap: 6px; max-width: 100%; }
 .fw-session-start .fw-session-empty-path > span { min-width: 0; }
-@container (max-width: 540px) {
-	.fw-session-starters { grid-template-columns: 1fr; gap: 7px; margin-block: 20px; }
-	.fw-session-starter { align-items: center; padding: 10px 12px; }
-	.fw-session-starter > svg { margin-top: 0; }
-	.fw-session-starter small { display: none; }
-	.fw-session-starter .fw-starter-arrow { display: block; margin-inline-start: auto; }
-	.fw-composer-hints > span:last-child { display: none; }
+
+.fw-session-texture { position: absolute; inset: 0; pointer-events: none; mask-image: radial-gradient(ellipse 70% 57% at 50% 47%, #000, transparent 100%); }
+.fw-session-texture::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--fw-ink-button) 70%, var(--color-fg)); opacity: .19; mask: url("./session-texture.svg") center repeat; }
+:root[data-theme="light"] .fw-session-texture::before { opacity: .14; }
+:root:is([data-session-texture="off"], [data-contrast="high"]) .fw-session-texture { display: none; }
+.fw-session-workbench .fw-conversation[data-session-starter] { --fw-session-measure: 720px; }
+.fw-conversation[data-session-starter] .fw-composer { border-radius: 20px; background: var(--color-surface-raised); }
+.fw-conversation[data-session-starter] .fw-composer-tools :is(.fw-picker-trigger, .fw-model-trigger, .fw-composer-action) { border-radius: 999px; }
+
+@container session (min-height: 525px) {
+	/* 插入上下等高留白，而不是移动或重新挂载输入框。内容太高时留白自然收缩。 */
+	.fw-conversation[data-session-starter]::before,
+	.fw-conversation[data-session-starter]::after { content: ""; flex: 1 1 0; }
+	.fw-conversation[data-session-starter] > .fw-session-feed { flex: 0 1 auto; }
+	.fw-conversation[data-session-starter] > .fw-session-feed > .fw-session-scroll { flex-basis: auto; padding-block: 12px 6px; }
+	.fw-conversation[data-session-starter] .fw-composer-dock { background: transparent; }
+	.fw-conversation[data-session-starter] .fw-composer .fw-picker-panel { max-height: min(420px, 37cqh); }
+	.fw-conversation[data-session-starter] .fw-composer :is(.fw-slash-list, .fw-mention-list) { max-height: min(18rem, 28cqh); }
 }
-@media (max-height: 650px) {
-	.fw-session-scroll-empty > .fw-session-column { padding-block: 12px; }
-	.fw-session-start .fw-session-empty-mark { width: 40px; height: 40px; margin-bottom: 12px; }
-	.fw-session-starters { margin-block: 16px; }
+@container session (max-width: 540px) {
+	.fw-composer-hints > span:last-child { display: none; }
 }
 
 .fw-transcript { display: flex; min-width: 0; flex-direction: column; gap: 32px; }

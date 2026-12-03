@@ -45,6 +45,7 @@ export function ActivityBar() {
 			{ icon: "database", label: "数据库", active: view === "database", onClick: () => setView("database") },
 		],
 		media: [
+			{ icon: "palette", label: "设计画布", shortLabel: "设计", active: view === "design", onClick: () => setView("design") },
 			{ icon: "sparkles", label: "图片生成", shortLabel: "生成", active: view === "imagegen", onClick: () => setView("imagegen") },
 			{ icon: "image", label: "图片库", active: view === "gallery", onClick: () => setView("gallery") },
 		],

@@ -16,6 +16,7 @@ import { imageLibraryRegression } from "./image-library-fixtures.mjs";
 import { projectMemoryRegression } from "./project-memory-fixtures.mjs";
 import { subagentDockRegression } from "./subagent-dock-fixtures.mjs";
 import { conversationLayoutRegression } from "./conversation-layout-fixtures.mjs";
+import { focusDesignSample, openDesignCanvas, seedDesignCanvas, verifyDesignCanvas } from "./design-canvas-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
 const prefix = process.argv[3] ?? "ui";
@@ -409,14 +410,15 @@ const verifyDesktopStart = `(async () => {
 	if (document.querySelector('.fw-app-rail') !== nav) throw new Error('导航在切页过程中被重建');
 })()`;
 
-const verifyIdeLayout = `(async () => {
+const verifyIdeLayout = (theme) => `(async () => {
 	const pause = () => new Promise(resolve => setTimeout(resolve, 100));
+	const store = window.__floworkStore;
 	await pause();
 	const rail = document.querySelector('.fw-app-rail').getBoundingClientRect();
 	const sidebar = document.querySelector('.fw-context-sidebar').getBoundingClientRect();
 	const heading = document.querySelector('.fw-session-toolbar').getBoundingClientRect();
 	if (rail.width > 65 || sidebar.left < rail.right || Math.abs(rail.top - heading.top) > 1) throw new Error('IDE 功能栏布局错误');
-	if (document.documentElement.dataset.theme !== 'dark') throw new Error('默认主题不是深色');
+	if (document.documentElement.dataset.theme !== '${theme}') throw new Error('新会话未使用预期主题');
 	const root = document.querySelector('.fw-workbench');
 	if (root.scrollWidth > root.clientWidth + 1 || document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1) throw new Error('工作台横向溢出');
 	const input = document.querySelector('textarea[aria-label="输入任务"]');
@@ -429,8 +431,40 @@ const verifyIdeLayout = `(async () => {
 	input.dispatchEvent(new Event('input', { bubbles: true }));
 	await pause();
 	const welcome = document.querySelector('.fw-session-start').getBoundingClientRect();
-	const conversation = document.querySelector('.fw-conversation').getBoundingClientRect();
-	if (welcome.left < conversation.left || welcome.right > conversation.right || welcome.bottom > input.getBoundingClientRect().top) throw new Error('空会话引导溢出或遮挡输入框');
+	const conversation = document.querySelector('.fw-conversation');
+	const bounds = conversation.getBoundingClientRect();
+	const composer = document.querySelector('.fw-composer');
+	if (welcome.left < bounds.left || welcome.right > bounds.right || welcome.bottom > input.getBoundingClientRect().top) throw new Error('空会话引导溢出或遮挡输入框');
+	if (Math.abs((welcome.top + composer.getBoundingClientRect().bottom - bounds.top - bounds.bottom) / 2) > 32) throw new Error('引导和输入框未作为整体居中');
+	const texture = document.querySelector('.fw-session-texture');
+	if (!texture || getComputedStyle(texture, '::before').maskImage === 'none') throw new Error('空白会话没有加载底纹');
+	const appearance = store.getState().appearance;
+	for (const patch of [{ sessionTexture: false }, { sessionTexture: true, contrast: true }]) {
+		store.getState().setAppearance(patch);
+		if (getComputedStyle(texture).display !== 'none') throw new Error('关闭底纹或提高对比度后仍显示底纹');
+	}
+	store.getState().setAppearance(appearance);
+	const approval = document.querySelector('.fw-composer [aria-label^="审批："]');
+	approval.click();
+	await pause();
+	const menu = document.querySelector('.fw-composer .fw-picker-panel');
+	if (!menu || menu.getBoundingClientRect().top < 0) throw new Error('居中输入框的审批菜单超出窗口');
+	approval.click();
+	const state = store.getState().state;
+	store.setState({ state: { ...state, messageCount: 1 } });
+	await pause();
+	if (conversation.hasAttribute('data-session-starter')) throw new Error('等待加载的历史消息被当成新会话');
+	store.setState({ state });
+	input.focus();
+	starters[0].click();
+	await pause();
+	store.setState({ messages: [{ role: 'user', content: [{ type: 'text', text: '布局回归' }], timestamp: Date.now() }] });
+	await pause();
+	if (document.querySelector('textarea[aria-label="输入任务"]') !== input || document.activeElement !== input || !input.value.includes('目录结构')) throw new Error('会话布局切换重置了输入框或草稿');
+	if (conversation.querySelector('.fw-session-texture') || Math.abs(conversation.getBoundingClientRect().bottom - composer.parentElement.parentElement.getBoundingClientRect().bottom) > 1) throw new Error('历史会话未恢复底部输入布局');
+	store.setState({ messages: [] });
+	Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '');
+	input.dispatchEvent(new Event('input', { bubbles: true }));
 	const app = document.getElementById('root');
 	for (const width of [1280, 1024]) {
 		app.style.width = width + 'px'; app.style.height = '720px';
@@ -440,16 +474,22 @@ const verifyIdeLayout = `(async () => {
 		if (main.scrollWidth > main.clientWidth + 1 || composer.scrollWidth > composer.clientWidth + 1) throw new Error(width + 'px 工作台或输入框溢出');
 		if ([...document.querySelectorAll('.fw-session-starter')].some(node => node.scrollWidth > node.clientWidth + 1)) throw new Error('窄会话区建议卡片溢出');
 	}
+	app.style.height = '520px';
+	await pause();
+	const dock = document.querySelector('.fw-composer-dock').getBoundingClientRect();
+	if (composer.getBoundingClientRect().top <= conversation.getBoundingClientRect().top || Math.abs(dock.bottom - conversation.getBoundingClientRect().bottom) > 1) throw new Error('低视口下未保留底部输入布局');
 	app.style.removeProperty('width'); app.style.removeProperty('height');
 	await pause();
 })()`;
 
+const startSession = `window.__floworkStore.setState(s => ({ messages: [], toolRuns: {}, rightPanel: 'execution', railVisible: false, state: { ...s.state, sessionName: '', messageCount: 0 } }))`;
 const scenes = {
 	"project-memory": [mock, { js: projectMemoryRegression, wait: 120 }],
 	"project-memory-dark": [mock, `document.documentElement.dataset.theme = "dark"`, { js: projectMemoryRegression, wait: 120 }],
 	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
 	empty: [`window.__floworkStore.setState({ view: "chat", activeProjectId: null, cwd: null, handleId: null, messages: [], state: null })`],
-	"ide-start": [mock, `window.__floworkStore.setState(s => ({ messages: [], toolRuns: {}, rightPanel: 'execution', railVisible: false, state: { ...s.state, sessionName: '' } }))`, { js: verifyIdeLayout, wait: 120 }],
+	"ide-start": [mock, startSession, { js: verifyIdeLayout('dark'), wait: 120 }],
+	"ide-start-light": [mock, startSession, `window.__floworkStore.getState().setTheme('light')`, { js: verifyIdeLayout('light'), wait: 120 }],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
 	"conversation-layout": [mock, showSessionFiles, `document.documentElement.dataset.theme = "light"`, { js: conversationLayoutRegression, wait: 160 }, { js: chatTop, wait: 100 }],
@@ -490,6 +530,8 @@ const scenes = {
 	})()`, wait: 100 }],
 	settings: [{ js: `${setView("settings")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '设置') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('设置页未加载'); })()`, wait: 180 }],
 	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
+	design: [openDesignCanvas, { js: verifyDesignCanvas, wait: 150 }],
+	...(existsSync(join(root, "flowork-desktop.vetd/design.json")) ? { "design-sample": [openDesignCanvas, { js: focusDesignSample, wait: 600 }] } : {}),
 	imagegen: [setView("imagegen")],
 	"imagegen-regression": [`document.documentElement.dataset.theme = "light"`, { js: imageStudioRegression, wait: 120 }],
 	"imagegen-regression-dark": [`document.documentElement.dataset.theme = "dark"`, { js: imageStudioRegression, wait: 120 }],
@@ -511,6 +553,7 @@ for (const [name, steps] of selectedScenes) {
 		if (isRemoteScene) {
 			writeFileSync(join(temp, "data", "hosts.json"), JSON.stringify({ version: 1, hosts: remoteHosts }));
 		}
+		if (name === "design" || name === "design-sample") seedDesignCanvas(temp, name === "design-sample" ? root : undefined);
 		if (name.startsWith("imagegen-regression")) seedImageStudioCache(join(temp, "agent"), true);
 		if (name === "gallery-populated" || name === "gallery-regression") seedImageStudioCache(join(temp, "agent"));
 		if (name === "settings-image-only") {
@@ -532,7 +575,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || ["ide-start", "chat-dark", "settings", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;
