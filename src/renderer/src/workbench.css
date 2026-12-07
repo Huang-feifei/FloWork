@@ -54,13 +54,14 @@ html[data-contrast="high"] .fw-workbench { --fw-rail-ink: var(--color-fg); --col
 .fw-project-row { min-height: 34px; border-radius: 6px; }
 .fw-project-row[data-active="true"] { background: var(--color-highlight); }
 .fw-project-row[data-active="true"] > button { color: var(--color-fg); }
-.fw-project-sessions { margin-inline-start: 15px; padding-inline-start: 9px; border-inline-start: 1px solid var(--color-border-strong); }
-.fw-history-session, .fw-open-session { border-radius: 5px; }
-.fw-open-session { min-height: 32px; }
-.fw-open-session[data-active="true"] { background: var(--fw-select); box-shadow: inset 2px 0 var(--fw-signal); }
-.fw-history-session > button:first-of-type { padding-block: 7px; }
-.fw-session-select { opacity: 0; transition: opacity .15s ease; }
-.fw-project-sessions:hover .fw-session-select, .fw-session-select:focus-within, .fw-session-select[data-selecting="true"] { opacity: 1; }
+.fw-project-sessions { margin-inline-start: 15px; padding-inline-start: 7px; border-inline-start: 1px solid var(--color-border); }
+.fw-history-session, .fw-open-session { min-height: 28px; border-radius: 5px; color: var(--color-muted); }
+.fw-session-title { min-height: 28px; border-radius: 5px; font-size: 12px; }
+.fw-session-title:focus-visible { outline: 1px solid var(--fw-ink-button); outline-offset: -1px; }
+.fw-history-session:hover, .fw-open-session:hover { background: var(--color-highlight); color: var(--color-fg); }
+.fw-open-session[data-active="true"] { background: var(--color-panel-2); box-shadow: inset 2px 0 var(--fw-signal); color: var(--color-fg); font-weight: 550; }
+.fw-project-sessions [data-selected="true"] { background: var(--fw-select); color: var(--color-fg); }
+.fw-session-select { margin-bottom: 4px; border: 1px solid var(--color-border); background: var(--color-panel-1); }
 .fw-context-heading button { border-radius: 6px; }
 .fw-side-row { display: flex; align-items: center; gap: 8px; min-width: 0; width: 100%; min-height: 38px; border-radius: 6px; padding: 6px 9px; text-align: start; color: var(--color-muted); }
 .fw-side-row:hover:not(:disabled) { background: var(--color-highlight); color: var(--color-fg); }

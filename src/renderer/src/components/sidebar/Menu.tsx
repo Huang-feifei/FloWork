@@ -1,5 +1,5 @@
 /** 轻量弹出菜单：点击外部或按 Esc 关闭。Apple 体系下是白色圆角浮层 + 内缩圆角项。 */
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useBrowserOcclusion } from "../../lib/browser";
 
 export interface MenuItem {
@@ -17,29 +17,40 @@ export function Menu({
 	items,
 	position,
 	onClose,
+	focusFrom,
 }: {
 	items: MenuItem[];
 	position: { x: number; y: number };
 	onClose: () => void;
+	focusFrom?: RefObject<HTMLButtonElement | null>;
 }) {
 	const ref = useRef<HTMLDivElement>(null);
 	const [placed, setPlaced] = useState(position);
 	useBrowserOcclusion();
+	useLayoutEffect(() => {
+		if (focusFrom) ref.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+	}, [focusFrom]);
 
 	useEffect(() => {
 		const onDown = (e: MouseEvent) => {
 			if (ref.current && !ref.current.contains(e.target as Node)) onClose();
 		};
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key === "Escape") onClose();
+			if (e.key !== "Escape") return;
+			if (focusFrom) {
+				e.preventDefault();
+				e.stopImmediatePropagation();
+				focusFrom.current?.focus({ preventScroll: true });
+			}
+			onClose();
 		};
 		window.addEventListener("mousedown", onDown, true);
-		window.addEventListener("keydown", onKey);
+		window.addEventListener("keydown", onKey, !!focusFrom);
 		return () => {
 			window.removeEventListener("mousedown", onDown, true);
-			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("keydown", onKey, !!focusFrom);
 		};
-	}, [onClose]);
+	}, [onClose, focusFrom]);
 
 	// 菜单靠近窗口右侧或底部时，优先翻到鼠标左侧 / 上方；仍不够则贴边。
 	useLayoutEffect(() => {

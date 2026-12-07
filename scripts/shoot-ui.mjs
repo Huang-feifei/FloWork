@@ -16,6 +16,7 @@ import { imageLibraryRegression } from "./image-library-fixtures.mjs";
 import { projectMemoryRegression } from "./project-memory-fixtures.mjs";
 import { subagentDockRegression } from "./subagent-dock-fixtures.mjs";
 import { conversationLayoutRegression } from "./conversation-layout-fixtures.mjs";
+import { sidebarHistoryRegression } from "./sidebar-history-fixtures.mjs";
 import { focusDesignSample, openDesignCanvas, seedDesignCanvas, verifyDesignCanvas } from "./design-canvas-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
@@ -493,6 +494,8 @@ const scenes = {
 	"ide-start-light": [mock, startSession, `window.__floworkStore.getState().setTheme('light')`, { js: verifyIdeLayout('light'), wait: 120 }],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
+	"sidebar-history": [mock, `document.documentElement.dataset.theme = "dark"`, { js: sidebarHistoryRegression, wait: 150 }],
+	"sidebar-history-light": [mock, `document.documentElement.dataset.theme = "light"`, { js: sidebarHistoryRegression, wait: 150 }],
 	"conversation-layout": [mock, showSessionFiles, `document.documentElement.dataset.theme = "light"`, { js: conversationLayoutRegression, wait: 160 }, { js: chatTop, wait: 100 }],
 	"conversation-layout-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: conversationLayoutRegression, wait: 160 }, { js: chatTop, wait: 100 }],
 	"tools-menu-dark": [mock, `window.__floworkStore.getState().setRightPanel('files'); document.documentElement.dataset.theme = 'dark'`, { js: `document.querySelector('.fw-inspector-trigger').click()`, wait: 80 }],
@@ -576,7 +579,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

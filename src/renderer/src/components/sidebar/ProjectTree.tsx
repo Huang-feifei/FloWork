@@ -3,7 +3,7 @@
  * 项目展开后显示其会话；支持右键 / 更多菜单、行内重命名、拖拽排序与拖入分组。
  * Apple 体系：行都是内缩圆角行，选中态用蓝色软底，图标走 Icon 组件。
  */
-import { type DragEvent, useMemo, useState } from "react";
+import { type DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { Project, ProjectGroup, SessionSummary } from "@shared/protocol";
 import { api, errorText } from "../../api/client";
@@ -100,6 +100,7 @@ function SessionRow({ project, session, selection }: { project: Project; session
 	const label = session.name || session.firstMessage || "（空会话）";
 	const locked = project.missing || !!pending || !!selection?.deleting;
 	const choice = choiceKey(session.path);
+	const details = `${relativeTime(session.modified)} · ${session.messageCount} 条`;
 
 	const rename = async () => {
 		const value = await askText({
@@ -130,20 +131,20 @@ function SessionRow({ project, session, selection }: { project: Project; session
 				e.preventDefault();
 				setMenu({ x: e.clientX, y: e.clientY });
 			}}
-			className={`fw-history-session group/session relative flex items-center rounded-[10px] ${selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
+			className="fw-history-session group/session flex items-center"
+			data-selected={selection?.selected.has(choice) || undefined}
 		>
 			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
 				type="button"
 				disabled={locked || (!!selection && busy)}
 				onClick={() => selection ? selection.toggle(choice) : void useApp.getState().openProject(project.id, session.path)}
-				title={label}
-				className="min-w-0 flex-1 px-2.5 py-1.5 text-left"
+				title={`${label}\n${details}`}
+				aria-description={details}
+				className="fw-session-title flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left"
 			>
-				<div className={`truncate text-[12.5px] ${pending ? "text-muted" : ""}`}>{label}</div>
-				<div className="text-[11px] text-faint">
-					{relativeTime(session.modified)} · {session.messageCount} 条
-				</div>
+				<Icon name="message-square" className="size-3.5 shrink-0 text-faint" />
+				<span className={`min-w-0 truncate ${pending ? "text-faint" : ""}`}>{label}</span>
 			</button>
 			<button
 				type="button"
@@ -153,7 +154,7 @@ function SessionRow({ project, session, selection }: { project: Project; session
 					setMenu({ x: rect.left, y: rect.bottom + 4 });
 				}}
 				title="会话操作"
-				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/session:visible group-focus-within/session:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
+				className="mr-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 group-hover/session:opacity-100 group-focus-within/session:opacity-100 hover:bg-panel-2 hover:text-fg disabled:pointer-events-none"
 			>
 				<Icon
 					name="ellipsis"
@@ -188,7 +189,8 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 				if (!locked) setMenu({ x: e.clientX, y: e.clientY });
 			}}
 			data-active={info.active}
-			className={`fw-open-session group/open relative flex items-center rounded-[10px] ${info.active || selection?.selected.has(choice) ? "bg-primary-soft" : "hover:bg-panel-2"}`}
+			data-selected={selection?.selected.has(choice) || undefined}
+			className="fw-open-session group/open flex items-center"
 		>
 			<SessionCheckbox selection={selection} choice={choice} label={label} disabled={locked || busy} />
 			<button
@@ -197,7 +199,7 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 				onClick={() => selection ? selection.toggle(choice) : useApp.getState().activateSession(handleId)}
 				aria-current={info.active ? "page" : undefined}
 				title={label}
-				className="flex min-w-0 flex-1 items-center gap-1.5 px-2.5 py-1.5 text-left"
+				className="fw-session-title flex min-w-0 flex-1 items-center gap-1.5 px-2 text-left"
 			>
 				{info.waiting > 0 ? (
 					<span className="shrink-0 rounded-full bg-warn-soft px-1.5 py-0.5 text-[10px] font-medium text-warn" title="等待你确认">
@@ -208,14 +210,14 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 				) : (
 					<span className="size-1.5 shrink-0 rounded-full border border-border-strong" title="空闲" />
 				)}
-				<span className={`min-w-0 truncate text-[12.5px] ${info.active ? "font-medium text-primary" : ""}`}>{label}</span>
+				<span className="min-w-0 truncate">{label}</span>
 			</button>
 			<button
 				type="button"
 				disabled={locked}
 				onClick={() => void useApp.getState().closeSession(handleId)}
 				title="关闭会话"
-				className="invisible flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/open:visible group-focus-within/open:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
+				className="flex size-5 shrink-0 items-center justify-center rounded-md text-muted opacity-0 group-hover/open:opacity-100 group-focus-within/open:opacity-100 hover:bg-panel-2 hover:text-fg disabled:pointer-events-none"
 			>
 				<Icon
 					name="x"
@@ -230,7 +232,7 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 					const rect = e.currentTarget.getBoundingClientRect();
 					setMenu({ x: rect.left, y: rect.bottom + 4 });
 				}}
-				className="invisible mr-1 flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover/open:visible group-focus-within/open:visible hover:bg-panel-2 hover:text-fg focus:visible disabled:opacity-40"
+				className="mr-0.5 flex size-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 group-hover/open:opacity-100 group-focus-within/open:opacity-100 hover:bg-panel-2 hover:text-fg disabled:pointer-events-none"
 			>
 				<Icon name="ellipsis" className="size-3.5" />
 			</button>
@@ -239,7 +241,7 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 	);
 }
 
-function SessionList({ project }: { project: Project }) {
+function SessionList({ project, selecting, onCancelSelection }: { project: Project; selecting: boolean; onCancelSelection: () => void }) {
 	const sessions = useApp((s) => s.projectSessions[project.id]);
 	const handles = useApp((s) => s.projectHandles[project.id] ?? EMPTY_HANDLES);
 	const openFiles = useApp(
@@ -251,9 +253,13 @@ function SessionList({ project }: { project: Project }) {
 		),
 	);
 	const [showAll, setShowAll] = useState(false);
-	const [selecting, setSelecting] = useState(false);
 	const [selected, setSelected] = useState<Set<string>>(new Set());
 	const [deleting, setDeleting] = useState(false);
+	const cancelRef = useRef<HTMLButtonElement>(null);
+	useEffect(() => {
+		if (selecting) cancelRef.current?.focus();
+		else setSelected(new Set());
+	}, [selecting]);
 	const eligible = useApp(useShallow((s) => {
 		if (!selecting || project.missing) return [];
 		const choices: string[] = [];
@@ -296,31 +302,25 @@ function SessionList({ project }: { project: Project }) {
 	const overflow = list.length > SESSIONS_PREVIEW;
 
 	return (
-		<div className="fw-project-sessions mt-1 mb-2 space-y-0.5">
-			{(selecting || handles.length > 0 || (sessions?.length ?? 0) > 0) && (
-				<div className="fw-session-select rounded-md px-2.5 py-1 text-[11px]" data-selecting={selecting}>
-					{selecting ? (
-						<div className="space-y-1.5">
-							<div className="flex items-center justify-between gap-2">
-								<label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-muted">
-									<input type="checkbox" aria-label="全选可删除会话" checked={eligible.length > 0 && selectedEligible.length === eligible.length}
-										ref={(el) => { if (el) el.indeterminate = selectedEligible.length > 0 && selectedEligible.length < eligible.length; }}
-										disabled={deleting || eligible.length === 0}
-										onChange={() => setSelected(new Set(selectedEligible.length === eligible.length ? [] : eligible))}
-										className="size-3.5 shrink-0 accent-primary" />
-									全选
-								</label>
-								<button type="button" disabled={deleting} onClick={() => { setSelecting(false); setSelected(new Set()); }} className="text-muted hover:text-fg disabled:opacity-40">取消</button>
-							</div>
-							<button type="button" disabled={deleting || selectedEligible.length === 0} onClick={() => void deleteSelected()}
-								className="flex w-full items-center justify-center gap-1 rounded-md bg-err-soft px-2 py-1 text-err hover:bg-err/15 disabled:opacity-40">
-								<Icon name="trash-2" className="size-3" />
-								{deleting ? "处理中…" : `删除所选 (${selectedEligible.length})`}
-							</button>
-						</div>
-					) : (
-						<button type="button" disabled={project.missing} onClick={() => { setSelected(new Set()); setSelecting(true); }} className="text-muted hover:text-fg disabled:opacity-40">批量选择</button>
-					)}
+		<div className="fw-project-sessions mt-0.5 mb-1.5 space-y-0.5">
+			{selecting && (
+				<div className="fw-session-select space-y-1.5 rounded-md px-2 py-1.5 text-[11px]">
+					<div className="flex items-center justify-between gap-2">
+						<label className="flex min-w-0 cursor-pointer items-center gap-1.5 text-muted">
+							<input type="checkbox" aria-label="全选可删除会话" checked={eligible.length > 0 && selectedEligible.length === eligible.length}
+								ref={(el) => { if (el) el.indeterminate = selectedEligible.length > 0 && selectedEligible.length < eligible.length; }}
+								disabled={deleting || eligible.length === 0}
+								onChange={() => setSelected(new Set(selectedEligible.length === eligible.length ? [] : eligible))}
+								className="size-3.5 shrink-0 accent-primary" />
+							全选
+						</label>
+						<button type="button" ref={cancelRef} disabled={deleting} onClick={onCancelSelection} className="text-muted hover:text-fg disabled:opacity-40">取消</button>
+					</div>
+					<button type="button" disabled={deleting || selectedEligible.length === 0} onClick={() => void deleteSelected()}
+						className="flex w-full items-center justify-center gap-1 rounded-md bg-err-soft px-2 py-1 text-err hover:bg-err/15 disabled:opacity-40">
+						<Icon name="trash-2" className="size-3" />
+						{deleting ? "处理中…" : `删除所选 (${selectedEligible.length})`}
+					</button>
 				</div>
 			)}
 			{handles.length > 0 && (
@@ -336,7 +336,7 @@ function SessionList({ project }: { project: Project }) {
 				</div>
 			)}
 			{sessions === undefined && <div className="px-2.5 py-1 text-[11.5px] text-faint">加载中…</div>}
-			{list.length > 0 && handles.length > 0 && <div className="px-2.5 pt-1.5 pb-0.5 text-[10.5px] font-semibold tracking-wide text-faint">历史会话</div>}
+			{list.length > 0 && handles.length > 0 && <div className="px-2 pt-1 text-[10.5px] leading-5 text-faint">历史会话</div>}
 			{/* 展开全部时限制高度并在列表内部滚动，会话再多也不会把侧边栏撑长 */}
 			<div className={(showAll || selecting) && overflow ? "max-h-[42vh] space-y-0.5 overflow-y-auto overscroll-contain" : "space-y-0.5"}>
 				{visible.map((s) => (
@@ -351,9 +351,10 @@ function SessionList({ project }: { project: Project }) {
 			{overflow && !selecting && (
 				<button
 					type="button"
-					onClick={() => setShowAll(!showAll)}
+					onClick={() => setShowAll(value => !value)}
+					aria-expanded={showAll}
 					title={showAll ? `只显示最近 ${SESSIONS_PREVIEW} 个会话` : `展开全部 ${list.length} 个会话`}
-					className="flex w-full items-center gap-1.5 rounded-[10px] px-2.5 py-1 text-left text-[11.5px] text-primary hover:bg-panel-2"
+					className="flex min-h-6 w-full items-center gap-1.5 rounded-md px-2 text-left text-[11px] text-muted hover:bg-panel-2 hover:text-fg"
 				>
 					<Icon
 						name={showAll ? "chevron-up" : "chevron-down"}
@@ -385,6 +386,13 @@ function ProjectRow({
 	const { openProject, toggleExpanded, newSessionIn, stopProject, removeProject, pushNotice } = useApp.getState();
 	const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 	const [renaming, setRenaming] = useState(false);
+	const [selecting, setSelecting] = useState(false);
+	const moreRef = useRef<HTMLButtonElement>(null);
+	const canSelect = useApp(s => {
+		const count = s.projectSessions[project.id]?.length;
+		return (s.projectHandles[project.id]?.length ?? 0) > 0 || count === undefined || count > 0;
+	});
+	useEffect(() => { if (!expanded) setSelecting(false); }, [expanded]);
 	const [dropHint, setDropHint] = useState<"before" | "after" | null>(null);
 	const active = activeProjectId === project.id;
 	const name = projectName(project);
@@ -405,6 +413,10 @@ function ProjectRow({
 
 	const items: MenuItem[] = [
 		{ label: project.hostId ? "新运维会话" : "新会话", onClick: () => void newSessionIn(project.id), disabled: project.missing },
+		{ label: "批量选择会话", disabled: project.missing || !canSelect || selecting, onClick: () => {
+			if (!expanded) toggleExpanded(project.id, true);
+			setSelecting(true);
+		} },
 		{ label: "重命名", onClick: () => setRenaming(true) },
 		{ label: project.pinned ? "取消置顶" : "置顶", onClick: () => update({ pinned: !project.pinned }) },
 		{ separator: true, label: "" },
@@ -514,8 +526,11 @@ function ProjectRow({
 						const rect = e.currentTarget.getBoundingClientRect();
 						setMenu({ x: rect.left, y: rect.bottom + 4 });
 					}}
-					className="invisible flex size-6 shrink-0 items-center justify-center rounded-full text-muted group-hover:visible hover:bg-panel-2 hover:text-fg"
+					ref={moreRef}
+					className="flex size-6 shrink-0 items-center justify-center rounded-md text-muted opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-panel-2 hover:text-fg"
 					title="更多操作"
+					aria-label={`${name}：更多操作`}
+					aria-expanded={!!menu}
 				>
 					<Icon
 						name="ellipsis"
@@ -533,8 +548,8 @@ function ProjectRow({
 					<Icon name="plus" className="size-3.5" />
 				</button>
 			</div>
-			{expanded && <SessionList project={project} />}
-			{menu && <Menu items={items} position={menu} onClose={() => setMenu(null)} />}
+			{expanded && <SessionList project={project} selecting={selecting} onCancelSelection={() => { setSelecting(false); moreRef.current?.focus(); }} />}
+			{menu && <Menu items={items} position={menu} onClose={() => setMenu(null)} focusFrom={moreRef} />}
 		</div>
 	);
 }
