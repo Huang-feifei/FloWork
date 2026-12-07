@@ -147,6 +147,28 @@ try {
 	const summaries = (...ids) => ids.map((id) => ({ path: `/${id}.jsonl`, name: id, modified: Date.now(), messageCount: 1 }));
 	await tick(); // 排空前面 activateSession 的 touch 副作用。
 	setup();
+	const renameOpen = store.getState().renameOpenSession("p", "A", "  更清楚的标题  ");
+	const storedRename = takeMethod("sessions.rename");
+	assert.deepEqual(storedRename.params, { cwd: "/project", path: "/a.jsonl", name: "更清楚的标题" });
+	assert.equal(store.getState().sessionOperation("p", "/a.jsonl"), "rename");
+	storedRename.resolve(null); await tick();
+	take("list_sessions").resolve([]); await renameOpen;
+	assert.equal(store.getState().sessionOperation("p", "/a.jsonl"), undefined);
+
+	setup();
+	store.setState({ state: { ...state("a"), sessionFile: undefined } });
+	const renameDraft = store.getState().renameOpenSession("p", "A", " 草稿标题 ");
+	const draftRename = take("set_session_name");
+	assert.deepEqual(draftRename.params, { handleId: "A", command: { type: "set_session_name", name: "草稿标题" } });
+	assert.equal(store.getState().sessionOperation("p", "draft:A"), "rename");
+	await store.getState().renameOpenSession("p", "A", "重复提交");
+	assert.equal(requests.length, 0);
+	draftRename.resolve(null); await renameDraft;
+	assert.equal(store.getState().sessionOperation("p", "draft:A"), undefined);
+	await store.getState().renameOpenSession("p", "closed", "不可改名");
+	assert.equal(requests.length, 0);
+
+	setup();
 	store.setState({ projectSessions: { p: summaries("a", "b", "history") } });
 	const batch = store.getState().deleteSessions("p", ["/a.jsonl", "/history.jsonl", "/a.jsonl"]);
 	await tick();

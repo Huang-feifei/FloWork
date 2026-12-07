@@ -92,6 +92,10 @@ function SessionCheckbox({ selection, choice, label, disabled }: { selection?: S
 	);
 }
 
+function askSessionName(label: string) {
+	return askText({ title: "重命名会话", defaultValue: label, placeholder: "留空恢复默认标题", allowEmpty: true });
+}
+
 /** 一条历史会话：点击打开；右键或 ⋯ 菜单重命名 / 删除 */
 function SessionRow({ project, session, selection }: { project: Project; session: SessionSummary; selection?: SessionSelection }) {
 	const busy = useApp((s) => s.sessionBusy(project.id, session.path));
@@ -103,12 +107,7 @@ function SessionRow({ project, session, selection }: { project: Project; session
 	const details = `${relativeTime(session.modified)} · ${session.messageCount} 条`;
 
 	const rename = async () => {
-		const value = await askText({
-			title: "重命名会话",
-			defaultValue: session.name ?? session.firstMessage ?? "",
-			placeholder: "留空恢复默认标题",
-			allowEmpty: true,
-		});
+		const value = await askSessionName(session.name || session.firstMessage || "");
 		if (value === null) return;
 		await useApp.getState().renameSession(project.id, session.path, value);
 	};
@@ -177,7 +176,12 @@ function OpenSessionRow({ project, handleId, selection }: { project: Project; ha
 	const label = info.name || (info.draft ? "新会话" : "会话");
 	const locked = project.missing || !!pending || !!selection?.deleting;
 	const choice = choiceKey(info.path, handleId);
+	const rename = async () => {
+		const value = await askSessionName(info.name);
+		if (value !== null) await useApp.getState().renameOpenSession(project.id, handleId, value);
+	};
 	const items: MenuItem[] = [
+		{ label: "重命名", disabled: locked, onClick: () => void rename() },
 		{ label: "关闭会话", disabled: locked, onClick: () => void useApp.getState().closeSession(handleId) },
 		{ label: "删除会话", danger: true, disabled: locked || busy, hint: busy ? "运行中或待确认" : pending ? "处理中" : undefined,
 			onClick: () => void useApp.getState().deleteSessions(project.id, info.path ? [info.path] : [], info.path ? [] : [handleId]) },

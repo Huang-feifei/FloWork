@@ -16,8 +16,12 @@ export const sidebarHistoryRegression = `(async () => {
 		modified: now - (index + 1) * 86_400_000, created: now - (index + 1) * 86_400_000,
 	}));
 	const deletes = [];
-	store.setState(s => ({ projectSessions: { ...s.projectSessions, [id]: [...history] },
-		refreshProjectSessions: async () => {}, deleteSessions: async (...args) => { deletes.push(args); } }));
+	const renames = [];
+	store.setState(s => ({ projectSessions: { ...s.projectSessions, [id]: [...history] }, refreshProjectSessions: async () => {},
+		deleteSessions: async (...args) => { deletes.push(args); },
+		renameOpenSession: async (...args) => { renames.push(['open', ...args]); },
+		renameSession: async (...args) => { renames.push(['history', ...args]); },
+	}));
 	const more = document.querySelector('.fw-project-row[data-active="true"] button[title="更多操作"]');
 	const project = more.closest('.fw-project-row');
 	const list = () => project.nextElementSibling?.matches('.fw-project-sessions') ? project.nextElementSibling : null;
@@ -52,4 +56,16 @@ export const sidebarHistoryRegression = `(async () => {
 	cancel.click();
 	await wait(() => !selection() && rows().length === 3 && document.activeElement === more, '取消后未恢复紧凑模式或键盘焦点');
 	more.blur();
+	const openRow = list().querySelector('.fw-open-session[data-active="true"]');
+	const activeHandle = store.getState().handleId;
+	for (const [kind, row, target, label] of [['open', openRow, activeHandle, '当前会话新标题'], ['history', rows()[0], 'archived-0', '历史会话新标题']]) {
+		row.querySelector('button[title="会话操作"]').click();
+		(await wait(() => [...document.querySelectorAll('.fw-float button')].find(button => button.textContent.trim() === '重命名'), '会话菜单缺少重命名')).click();
+		const input = await wait(() => document.querySelector('[role="dialog"] input'), '没有打开重命名对话框');
+		if (!input.value) throw new Error('重命名对话框没有带入原标题');
+		input.value = label;
+		input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+		await wait(() => !document.querySelector('[role="dialog"] input'), '重命名对话框没有关闭');
+		if (JSON.stringify(renames.at(-1)) !== JSON.stringify([kind, id, target, label])) throw new Error('重命名发送到错误会话');
+	}
 })()`;

@@ -131,6 +131,7 @@ interface AppState extends SessionSlice {
 	sessionOperation(projectId: string, path: string): "rename" | "delete" | undefined;
 	sessionBusy(projectId: string, path: string): boolean;
 	renameSession(projectId: string, path: string, name: string): Promise<void>;
+	renameOpenSession(projectId: string, handleId: string, name: string): Promise<void>;
 	deleteSession(projectId: string, path: string): Promise<void>;
 	/** 一次确认后批量删除；未落盘的新会话仅关闭。 */
 	deleteSessions(projectId: string, paths: string[], draftHandleIds?: string[]): Promise<void>;
@@ -1085,6 +1086,26 @@ export const useApp = create<AppState>()((set, get) => {
 			try {
 				await api.sessions.rename(p.path, path, name.trim());
 				await refreshHistory(p.path);
+			} catch (error) {
+				get().pushNotice("error", `重命名会话失败：${errorText(error)}`);
+			} finally {
+				finishOperation(key);
+			}
+		},
+
+		async renameOpenSession(pid, handleId, name) {
+			const p = project(pid);
+			const state = get();
+			if (!p || p.missing || !(state.projectHandles[pid] ?? []).includes(handleId)) return;
+			const session = sliceOfHandle(handleId)?.state;
+			if (!session) return;
+			if (session.sessionFile) return get().renameSession(pid, session.sessionFile, name);
+			// A draft without a file belongs to the live worker, not to the history service.
+			const key = operationKey(p.path, `draft:${handleId}`);
+			if (state.sessionOperations[key]) return;
+			set(st => ({ sessionOperations: { ...st.sessionOperations, [key]: "rename" } }));
+			try {
+				await api.session(handleId, { type: "set_session_name", name: name.trim() });
 			} catch (error) {
 				get().pushNotice("error", `重命名会话失败：${errorText(error)}`);
 			} finally {
