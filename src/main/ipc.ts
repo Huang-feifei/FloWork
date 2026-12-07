@@ -105,6 +105,16 @@ export function registerIpc(
 		}
 		return manager.command(command);
 	});
+	ipcMain.handle(DESIGN_PREVIEW_CHANNELS.capture, (event, owner: unknown) => {
+		const manager = designs.get(requireAppFrame(event));
+		if (!manager) throw new Error("请先启用设计实时预览。");
+		return manager.capture(owner);
+	});
+	ipcMain.handle(DESIGN_PREVIEW_CHANNELS.pickElement, (event, owner: unknown) => {
+		const manager = designs.get(requireAppFrame(event));
+		if (!manager) throw new Error("请先启用设计实时预览。");
+		return manager.pickElement(owner);
+	});
 
 	// 自绘标题栏的窗口按钮（Windows / Linux 上标题栏里是自绘按钮）
 	ipcMain.handle(ELECTRON_CHANNELS.windowControl, (event, action: string) => {

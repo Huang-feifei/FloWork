@@ -184,7 +184,8 @@ const verifyWorkspace = `(async () => {
 	await waitFor(() => panel()?.textContent.includes('没有找到匹配的文件'), '没有搜索无结果提示');
 	tab().click();
 	const checked = await waitFor(() => menu()?.querySelector('[role="menuitemradio"][aria-checked="true"]'), '工具菜单未标记当前项');
-	if (checked.dataset.panel !== 'files' || document.activeElement !== checked || menu().querySelectorAll('[role="menuitemradio"]').length !== 5) throw new Error('本地工具菜单当前项或焦点不正确');
+	const tabs = [...menu().querySelectorAll('[role="menuitemradio"]')].map(item => item.dataset.panel).sort();
+	if (checked.dataset.panel !== 'files' || document.activeElement !== checked || tabs.join(',') !== 'browser,design,execution,files,memory,session') throw new Error('本地工具菜单页签、当前项或焦点不正确');
 	checked.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
 	await waitFor(() => !menu() && document.activeElement === tab(), 'Esc 关闭菜单后未恢复焦点');
 	tab().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));

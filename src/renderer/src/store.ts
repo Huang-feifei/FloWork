@@ -245,7 +245,7 @@ interface AppState extends SessionSlice {
 	setPanelTab(tab: BottomTab): void;
 	openPreview(path: string | null, hostId?: string | null): void;
 	/** 把文本追加到输入框（例如引用文件路径） */
-	insertIntoPrompt(text: string): void;
+	insertIntoPrompt(text: string, image?: ImageAttachment): void;
 	/** 显示 / 关闭「已更新到」弹窗；传 null 关闭 */
 	setUpdatedTo(version: string | null): void;
 	refreshFiles(): void;
@@ -1371,8 +1371,11 @@ export const useApp = create<AppState>()((set, get) => {
 			set({ preview: path, previewHostId: hostId });
 		},
 
-		insertIntoPrompt(text) {
-			set((s) => ({ draft: { text, seq: s.draft.seq + 1, append: true } }));
+		insertIntoPrompt(text, image) {
+			set((s) => ({
+				draft: { text, seq: s.draft.seq + 1, append: true },
+				...(image ? { pendingImages: [...s.pendingImages, image] } : {}),
+			}));
 		},
 
 		refreshFiles() {

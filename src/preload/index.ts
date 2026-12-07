@@ -45,6 +45,8 @@ const theme = {
 
 const designPreview: DesignPreviewBridge = {
 	command: (command) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.command, command),
+	capture: (owner) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.capture, owner),
+	pickElement: (owner) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.pickElement, owner),
 	onState: (listener) => {
 		const handler = (_event: IpcRendererEvent, state: DesignPreviewState) => listener(state);
 		ipcRenderer.on(DESIGN_PREVIEW_CHANNELS.state, handler);

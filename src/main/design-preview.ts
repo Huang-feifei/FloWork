@@ -1,13 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { type BrowserWindow, dialog, protocol, session, type Session, WebContentsView } from "electron";
 import type { BrowserBounds } from "@shared/browser";
-import { DESIGN_PREVIEW_CHANNELS, type DesignPreviewCommand, type DesignPreviewState, type DesignTarget } from "@shared/design";
+import { DESIGN_PREVIEW_CHANNELS, type DesignElementPick, type DesignPreviewCommand, type DesignPreviewImage, type DesignPreviewState, type DesignTarget } from "@shared/design";
+import { type ElementBounds, inspectDesignElement, markDesignElement, waitForDesignClick } from "./design-element-pick";
 import { compileDesignFrame, type CompiledDesignFrame } from "../core/design-compiler";
 import { designProjectRoot, readDesignFrameTarget } from "../core/design-documents";
 import type { ProjectStore } from "../core/projects";
 
 const SCHEME = "flowork-design";
 const POLL_MS = 1600;
+const MAX_CAPTURE_EDGE = 1600;
+const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const CSP = [
 	"default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src data: blob:",
 	"font-src data:", "media-src data: blob:", "connect-src 'none'", "frame-src 'none'", "worker-src 'none'",
@@ -51,7 +54,7 @@ function validatedCommand(input: unknown): DesignPreviewCommand {
 			if (!target || typeof target !== "object" || ![target.projectId, target.name, target.frameId].every(text)) break;
 			return input as DesignPreviewCommand;
 		}
-		case "close": case "refresh": return input as DesignPreviewCommand;
+		case "close": case "refresh": case "cancel-pick": return input as DesignPreviewCommand;
 		case "bounds": {
 			if (value.bounds === null) return input as DesignPreviewCommand;
 			const bounds = value.bounds as Record<string, unknown> | null;
@@ -76,6 +79,8 @@ export class DesignPreviewManager {
 	private blocked = false;
 	private disposed = false;
 	private revision = 0;
+	private capturing = false;
+	private elementPick?: ReturnType<typeof waitForDesignClick>;
 
 	constructor(private readonly win: BrowserWindow, private readonly projects: Pick<ProjectStore, "findById">,
 		private readonly confirm: ConfirmDesign = async (target) => {
@@ -128,8 +133,80 @@ export class DesignPreviewManager {
 		switch (command.type) {
 			case "close": this.close(); break;
 			case "refresh": if (active.root) this.enqueue(active); break;
+			case "cancel-pick": this.cancelPick(); break;
 			case "bounds": active.bounds = command.bounds; this.layout(); break;
 		}
+	}
+
+	private currentSurface(owner: unknown) {
+		const active = this.active;
+		const view = active?.view;
+		const page = active?.page;
+		if (typeof owner !== "string" || !active || active.owner !== owner || !view || !page
+			|| active.phase !== "ready" || !view.getVisible() || view.webContents.isDestroyed()) {
+			throw new Error("当前画框尚不可截图，请等实时预览显示后重试。");
+		}
+		return { active, view, page };
+	}
+
+	/** Only the current, visible sandboxed frame can be captured. Never capture the application window. */
+	async capture(owner: unknown): Promise<DesignPreviewImage> {
+		const surface = this.currentSurface(owner);
+		if (this.elementPick) throw new Error("正在点选元素，请先结束选取。");
+		return this.captureSurface(surface);
+	}
+
+	async pickElement(owner: unknown): Promise<DesignElementPick | null> {
+		const surface = this.currentSurface(owner);
+		const { view } = surface;
+		if (this.elementPick || this.capturing) throw new Error("已有截图或点选正在进行。");
+		const pick = waitForDesignClick(view.webContents, () => this.cancelPick());
+		this.elementPick = pick;
+		try {
+			const point = await pick.result;
+			if (!point || this.elementPick !== pick) return null;
+			const size = view.getBounds();
+			const { element, bounds } = await inspectDesignElement(view.webContents, point, size);
+			if (this.elementPick !== pick) return null;
+			const resized = () => view.getBounds().width !== size.width || view.getBounds().height !== size.height;
+			if (resized()) throw new Error("画框尺寸已变化，请重新点选。");
+			const image = await this.captureSurface(surface, bounds);
+			if (this.elementPick !== pick) return null;
+			if (resized()) throw new Error("画框尺寸已变化，请重新点选。");
+			return { element, image };
+		} catch (error) {
+			if (this.elementPick !== pick) return null;
+			throw error;
+		} finally {
+			if (this.elementPick === pick) this.cancelPick();
+		}
+	}
+
+	private cancelPick(): void {
+		const pick = this.elementPick;
+		this.elementPick = undefined;
+		pick?.cancel();
+	}
+
+	private async captureSurface({ active, view, page }: ReturnType<DesignPreviewManager["currentSurface"]>, mark?: ElementBounds): Promise<DesignPreviewImage> {
+		if (this.capturing) throw new Error("正在截取画框，请稍后再试。");
+		this.capturing = true;
+		try {
+			const image = await view.webContents.capturePage();
+			if (this.active !== active || active.view !== view || active.phase !== "ready" || active.page !== page || !view.getVisible()) {
+				throw new Error("画框已切换或正在更新，请重新截图。");
+			}
+			if (image.isEmpty()) throw new Error("未能截取画框，请重试。");
+			const { width, height } = image.getSize();
+			const scaled = Math.max(width, height) <= MAX_CAPTURE_EDGE ? image
+				: image.resize(width >= height ? { width: MAX_CAPTURE_EDGE } : { height: MAX_CAPTURE_EDGE });
+			const result = mark ? markDesignElement(scaled, mark) : scaled;
+			let data = result.toPNG();
+			if (data.length > 0 && data.length <= MAX_CAPTURE_BYTES) return { type: "image", mimeType: "image/png", data: data.toString("base64") };
+			data = result.toJPEG(86);
+			if (data.length === 0 || data.length > MAX_CAPTURE_BYTES) throw new Error("截图过大或无法编码，请缩小预览后重试。");
+			return { type: "image", mimeType: "image/jpeg", data: data.toString("base64") };
+		} finally { this.capturing = false; }
 	}
 
 	private async open(owner: string, target: DesignTarget): Promise<void> {
@@ -261,7 +338,7 @@ export class DesignPreviewManager {
 		const view = active?.view;
 		if (!active || !view || view.webContents.isDestroyed() || this.win.isDestroyed()) return;
 		const { bounds, compiled } = active;
-		if (this.blocked || active.phase !== "ready" || !bounds || !compiled) { view.setVisible(false); return; }
+		if (this.blocked || active.phase !== "ready" || !bounds || !compiled) { this.cancelPick(); view.setVisible(false); return; }
 		const [width = 0, height = 0] = this.win.getContentSize();
 		const hostZoom = this.win.webContents.getZoomFactor();
 		const clamp = (value: number, max: number) => Math.max(0, Math.min(max, Math.round(value * hostZoom)));
@@ -269,7 +346,7 @@ export class DesignPreviewManager {
 		const top = clamp(bounds.y, height);
 		const availableWidth = clamp(bounds.x + bounds.width, width) - left;
 		const availableHeight = clamp(bounds.y + bounds.height, height) - top;
-		if (availableWidth <= 0 || availableHeight <= 0) { view.setVisible(false); return; }
+		if (availableWidth <= 0 || availableHeight <= 0) { this.cancelPick(); view.setVisible(false); return; }
 		const factor = Math.min(1, availableWidth / compiled.width, availableHeight / compiled.height);
 		const zoom = Math.max(.01, factor);
 		const w = Math.max(1, Math.min(availableWidth, Math.round(compiled.width * zoom)));
@@ -282,6 +359,7 @@ export class DesignPreviewManager {
 	private denyDownload(event: Electron.Event): void { event.preventDefault(); }
 
 	private destroyGuest(active: Preview): void {
+		this.cancelPick();
 		const view = active.view;
 		if (!view) return;
 		active.view = undefined;

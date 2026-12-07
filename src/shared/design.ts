@@ -63,7 +63,7 @@ export interface DesignMethods {
 
 export type DesignPreviewCommand =
 	| { type: "open"; owner: string; target: DesignTarget }
-	| { type: "close" | "refresh"; owner: string }
+	| { type: "close" | "refresh" | "cancel-pick"; owner: string }
 	| { type: "bounds"; owner: string; bounds: BrowserBounds | null }
 	| { type: "occlusion"; blocked: boolean };
 
@@ -71,9 +71,31 @@ export type DesignPreviewState =
 	| { owner: string; phase: "authorizing" | "building" | "ready" }
 	| { owner: string; phase: "error" | "denied"; message: string };
 
+export interface DesignPreviewImage {
+	type: "image";
+	mimeType: "image/png" | "image/jpeg";
+	data: string;
+}
+
+export interface DesignElementHint {
+	tag: string;
+	id?: string;
+	label?: string;
+}
+
+export interface DesignElementPick {
+	element: DesignElementHint;
+	image: DesignPreviewImage;
+}
+
 export interface DesignPreviewBridge {
 	command(command: DesignPreviewCommand): Promise<void>;
+	capture(owner: string): Promise<DesignPreviewImage>;
+	pickElement(owner: string): Promise<DesignElementPick | null>;
 	onState(listener: (state: DesignPreviewState) => void): () => void;
 }
 
-export const DESIGN_PREVIEW_CHANNELS = { command: "flowork:design:preview", state: "flowork:design:preview-state" } as const;
+export const DESIGN_PREVIEW_CHANNELS = {
+	command: "flowork:design:preview", state: "flowork:design:preview-state",
+	capture: "flowork:design:capture", pickElement: "flowork:design:pick-element",
+} as const;

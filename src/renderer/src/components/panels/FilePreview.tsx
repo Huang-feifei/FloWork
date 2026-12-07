@@ -4,10 +4,12 @@
  * - 本会话的修改：AI 对该文件每次修改的 diff
  * 保存时附带打开时的 mtime，文件已被 AI 或外部修改时后端拒绝保存，避免覆盖。
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type FilePreview as Preview, WRITE_CONFLICT_PREFIX } from "@shared/protocol";
 import { api, errorText } from "../../api/client";
 import { openInBrowser } from "../../lib/browser";
+import { isRasterArtifact } from "../../lib/artifacts";
+import { CsvArtifactPreview, RasterArtifactPreview } from "./ArtifactPreview";
 import { imageMimeType, resolveMarkdownPath } from "../../lib/markdown-url";
 import { collectSessionFiles } from "../../lib/session-files";
 import { useApp } from "../../store";
@@ -40,6 +42,13 @@ export function FilePreview() {
 	const path = useApp((s) => s.preview);
 	const previewHostId = useApp((s) => s.previewHostId);
 	const cwd = useApp((s) => s.cwd);
+	const handle = useApp((s) => s.handleId);
+	const remote = useApp(s => !!s.state?.ops || s.projects.projects.some(p => p.id === s.activeProjectId && !!p.hostId));
+	if (!path) return null;
+	return <OpenFilePreview key={JSON.stringify([handle, cwd, previewHostId, path, remote])} path={path} previewHostId={previewHostId} cwd={cwd} remote={remote} />;
+}
+
+function OpenFilePreview({ path, previewHostId, cwd, remote }: { path: string; previewHostId: string | null; cwd: string | null; remote: boolean }) {
 	const messages = useApp((s) => s.messages);
 	const filesVersion = useApp((s) => s.filesVersion);
 	const { openPreview, insertIntoPrompt, pushNotice, refreshFiles, setRightPanel } = useApp.getState();
@@ -52,6 +61,11 @@ export function FilePreview() {
 	const [revision, setRevision] = useState(0);
 	const [saving, setSaving] = useState(false);
 	const [conflict, setConflict] = useState(false);
+	const request = useRef(0);
+	const mounted = useRef(false);
+	const raster = !!cwd && !remote && !previewHostId && isRasterArtifact(path);
+	const csv = !remote && !previewHostId && /\.csv$/i.test(path);
+	const formatted = csv || isMarkdownPath(path);
 
 	const changes = useMemo(() => {
 		if (!path) return [];
@@ -61,8 +75,8 @@ export function FilePreview() {
 
 	const dirty = file !== null && editing && draft !== normalizeEol(file.text);
 	const editable = file !== null && !file.binary && !file.truncated;
-	/** Markdown 默认渲染预览，工具栏可切到源码；截断文件只显示源码。 */
-	const isMarkdown = file !== null && !file.binary && !file.truncated && isMarkdownPath(path ?? "");
+	/** 不把截断的 CSV 当成完整表格；源码仍可查看。 */
+	const canFormat = !!file && !file.binary && !file.truncated && formatted;
 	/** HTML / SVG 可以交给内置浏览器渲染；仅本地项目（远程文件在 SSH 后面） */
 	const canPreviewInBrowser = file !== null && !file.binary && !previewHostId && !!cwd && /\.(?:html?|svg)$/i.test(path ?? "");
 
@@ -74,34 +88,36 @@ export function FilePreview() {
 	);
 
 	const load = useCallback(async () => {
-		if (!path) return;
+		if (raster) return;
+		const id = ++request.current;
 		try {
 			const f = await readFile(path);
+			if (!mounted.current || request.current !== id) return;
 			setFile(f);
 			setDraft(normalizeEol(f.text));
 			setRevision((r) => r + 1);
 			setError(null);
 			setConflict(false);
 		} catch (e) {
+			if (!mounted.current || request.current !== id) return;
 			setFile(null);
 			setError(errorText(e));
 		}
-	}, [path, readFile]);
+	}, [path, readFile, raster]);
 
-	// 切换文件时重置
-	// biome-ignore lint/correctness/useExhaustiveDependencies: 仅在文件切换时执行
+	const observedVersion = useRef(filesVersion);
 	useEffect(() => {
-		setTab("content");
-		setMode(isMarkdownPath(path ?? "") ? "preview" : "source");
-		setEditing(false);
-		setFile(null);
+		mounted.current = true;
 		void load();
-	}, [path, cwd, previewHostId]);
+		return () => { mounted.current = false; request.current++; };
+	}, [load]);
 
 	// 工作区文件可能变化：未编辑时直接重新加载；编辑中且有改动时提示冲突
 	// biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion 只用于触发
 	useEffect(() => {
-		if (!path || (!cwd && !previewHostId) || filesVersion === 0) return;
+		if (observedVersion.current === filesVersion) return;
+		observedVersion.current = filesVersion;
+		if (raster) return;
 		if (!dirty) {
 			void load();
 			return;
@@ -160,6 +176,7 @@ export function FilePreview() {
 	const save = useCallback(async () => {
 		if (!path || !file || !dirty || saving || (!previewHostId && !cwd)) return;
 		setSaving(true);
+		request.current++;
 		try {
 			const content = file.text.includes("\r\n") ? draft.replace(/\n/g, "\r\n") : draft;
 			const saved = previewHostId
@@ -192,13 +209,12 @@ export function FilePreview() {
 		return () => window.removeEventListener("keydown", onKey, true);
 	}, [path, editing, close]);
 
-	if (!path) return null;
 	const lineCount = file && !file.binary ? normalizeEol(file.text).split("\n").length : 0;
 
 	return (
 		<div className="absolute inset-0 z-50 flex flex-col bg-term">
-			<div className="flex h-11 shrink-0 items-center gap-2 border-b border-border bg-term-bar px-4 text-[12.5px] whitespace-nowrap [&>button]:shrink-0">
-				<span className="min-w-0 truncate font-mono font-medium" title={file?.absolutePath ?? path}>
+			<div className="flex min-h-11 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-border bg-term-bar px-4 py-1 text-[12.5px] whitespace-nowrap [&>button]:shrink-0">
+				<span className="min-w-0 max-w-full truncate font-mono font-medium" title={file?.absolutePath ?? path}>
 					{dirty && <span className="mr-1 text-primary">●</span>}
 					{path}
 				</span>
@@ -218,7 +234,7 @@ export function FilePreview() {
 						onChange={(id) => setTab(id as "content" | "changes")}
 					/>
 				)}
-				{isMarkdown && tab === "content" && !editing && (
+				{canFormat && tab === "content" && !editing && (
 					<Segmented
 						items={[
 							{ id: "preview", label: "预览" },
@@ -258,7 +274,7 @@ export function FilePreview() {
 							onClick={async () => {
 								if (dirty && !(await askConfirm({ title: "放弃修改", message: "放弃未保存的修改？", confirmLabel: "放弃", danger: true }))) return;
 								setEditing(false);
-								setMode(isMarkdownPath(path ?? "") ? "preview" : "source");
+								setMode(formatted ? "preview" : "source");
 								setDraft(normalizeEol(file?.text ?? ""));
 								setRevision((r) => r + 1);
 							}}
@@ -321,13 +337,14 @@ export function FilePreview() {
 			)}
 
 			<div className="min-h-0 flex-1 overflow-hidden">
-				{error && <div className="p-4 text-err">{error}</div>}
-				{!file && !error && <div className="term p-4 text-muted">读取中…</div>}
+				{raster && tab === "content" && cwd && <RasterArtifactPreview cwd={cwd} path={path} revision={filesVersion} />}
+				{!raster && error && <div className="p-4 text-err">{error}</div>}
+				{!raster && !file && !error && <div className="term p-4 text-muted">读取中…</div>}
 				{file && tab === "content" && (
 					<div className="flex h-full flex-col">
 						{file.binary ? (
 							<div className="term p-4 text-muted">二进制文件，不显示内容。</div>
-						) : isMarkdown && mode === "preview" && !editing ? (
+						) : canFormat && mode === "preview" && !editing ? csv ? <CsvArtifactPreview text={draft} /> : (
 							<div className="min-h-0 flex-1 overflow-auto">
 								<Suspense fallback={<div className="term p-4 text-muted">正在渲染 Markdown…</div>}>
 									<MarkdownDocument
@@ -352,7 +369,7 @@ export function FilePreview() {
 							</div>
 						)}
 						{file.truncated && (
-							<div className="term border-t border-border p-2 text-xs text-warn">文件较大，只显示前 512 KB，不能在此编辑。</div>
+							<div className="term border-t border-border p-2 text-xs text-warn">文件较大，只显示前 512 KB，不能在此编辑{csv ? "或查看表格预览" : ""}。</div>
 						)}
 					</div>
 				)}

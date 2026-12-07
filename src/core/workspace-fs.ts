@@ -81,13 +81,16 @@ export async function listWorkspaceDir(root: string, path?: string): Promise<Wor
 
 export async function readWorkspaceFile(root: string, path: string): Promise<FilePreview> {
 	const { abs, rel } = resolveInside(root, path);
-	const info = await stat(abs);
-	if (!info.isFile()) throw new Error(`不是文件：${path}`);
-	const handle = await open(abs, "r");
+	const real = await realpath(abs);
+	resolveInside(await realpath(root), real);
+	if (!(await stat(real)).isFile()) throw new Error(`不是文件：${path}`);
+	const handle = await open(real, "r");
 	try {
+		const info = await handle.stat();
+		if (!info.isFile()) throw new Error(`不是文件：${path}`);
 		const length = Math.min(info.size, MAX_PREVIEW_BYTES);
 		const buffer = Buffer.alloc(length);
-		await handle.read(buffer, 0, length, 0);
+		const { bytesRead } = await handle.read(buffer, 0, length, 0);
 		const binary = buffer.subarray(0, BINARY_SNIFF_BYTES).includes(0);
 		return {
 			path: rel,
@@ -96,7 +99,7 @@ export async function readWorkspaceFile(root: string, path: string): Promise<Fil
 			mtime: info.mtimeMs,
 			binary,
 			truncated: info.size > MAX_PREVIEW_BYTES,
-			text: binary ? "" : buffer.toString("utf8"),
+			text: binary ? "" : buffer.toString("utf8", 0, bytesRead),
 		};
 	} finally {
 		await handle.close();

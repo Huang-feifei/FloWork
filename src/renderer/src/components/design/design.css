@@ -50,6 +50,7 @@
 .fw-design-live-status { padding: 12px; color: var(--color-muted); font-size: 12px; overflow: auto; word-break: break-word; max-width: 100%; max-height: 100%; }
 .fw-design-live-status strong { color: var(--color-fg); }
 .fw-design-live-status pre { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.fw-design-pick-hint { padding: 8px 12px; border-top: 1px solid var(--color-border); background: var(--color-primary-soft); color: var(--color-fg); font-size: 12px; }
 .fw-design-live-actions { display: flex; flex: none; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--color-border); }
 .fw-design-compact-controls, .fw-design-compact-frame { display: flex; flex: none; gap: 5px; padding: 8px 10px; border-bottom: 1px solid var(--color-border); }
 .fw-design-compact-controls > select { flex: 1; width: 100%; min-width: 0; }
