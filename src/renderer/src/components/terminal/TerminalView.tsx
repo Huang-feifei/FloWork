@@ -560,7 +560,7 @@ function PromptInput() {
 					requestAnimationFrame(() => { field.focus(); field.setSelectionRange(next, next); });
 				}}
 				canSend={ready && (text.trim().length > 0 || images.length > 0)}
-				onSend={submit}
+				onSend={() => submit()}
 			/>
 		</div>
 	);
