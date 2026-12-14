@@ -70,7 +70,7 @@ export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "suba
 /** 命令面板的初始分类：全部 / 命令 / 文件 / 会话 */
 export type PaletteMode = "all" | "commands" | "files" | "sessions";
 /** 底部面板的页签 */
-export type BottomTab = "terminal" | "output" | "logs";
+export type BottomTab = "terminal" | "output" | "logs" | "project-processes";
 
 /** 侧边栏显示的项目运行状态 */
 export interface ProjectStatus {
@@ -158,7 +158,7 @@ interface AppState extends SessionSlice {
 	sidebarDrawerOpen: boolean;
 	/** Ctrl+K 命令面板 */
 	palette: { open: boolean; query: string; mode: PaletteMode };
-	/** 底部面板（终端 / 输出 / pi 日志）是否展开 */
+	/** 底部面板是否展开 */
 	terminalPanel: boolean;
 	panelTab: BottomTab;
 	/** 工作区文件可能变化时递增，文件面板据此刷新 */

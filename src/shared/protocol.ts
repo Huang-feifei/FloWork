@@ -20,6 +20,7 @@ import type { ModelMetadataResult } from "./model-metadata";
 import type { PortForwardMethods } from "./port-forward";
 import type { RemoteMonitorEntry } from "./remote-monitor";
 import type { SftpTransferJob } from "./sftp-transfer";
+import type { ProjectServiceMethods } from "./project-services";
 import type { TerminalExtrasMethods } from "./terminal-extras";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -539,10 +540,12 @@ export interface WorkerInit {
 }
 
 export type MainToWorker =
-	| { kind: "init"; init: WorkerInit }
+	| { kind: "init"; init: WorkerInit; projectServiceEnabled?: boolean }
 	| { kind: "command"; id: string; command: AnyCommand }
 	| { kind: "auth_answer"; flowId: string; promptId: string; value?: string; cancel?: boolean }
 	| { kind: "auth_cancel"; flowId: string }
+	| { kind: "start_project_service_result"; id: string; ok: true; result: { id: string } }
+	| { kind: "start_project_service_result"; id: string; ok: false; error: string }
 	| { kind: "shutdown" };
 
 export type WorkerToMain =
@@ -551,7 +554,9 @@ export type WorkerToMain =
 	| { kind: "response"; id: string; ok: true; data: unknown }
 	| { kind: "response"; id: string; ok: false; error: string }
 	| { kind: "event"; event: SessionEvent }
-	| { kind: "auth"; event: AuthFlowEvent };
+	| { kind: "auth"; event: AuthFlowEvent }
+	| { kind: "start_project_service"; id: string; command: string }
+	| { kind: "cancel_start_project_service"; id: string };
 
 // ---------------------------------------------------------------------------
 // 界面 ⇄ 后端核心：Transport 信封
@@ -781,7 +786,7 @@ export interface GeneratedImage {
 	edited: boolean;
 }
 
-export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, PortForwardMethods, TerminalExtrasMethods {
+export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, PortForwardMethods, TerminalExtrasMethods, ProjectServiceMethods {
 	"app.info": { params: undefined; result: AppInfo };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */
@@ -880,8 +885,10 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 	"sessions.delete": { params: { cwd: string; path: string }; result: null };
 	"auth.answer": { params: { flowId: string; promptId: string; value?: string; cancel?: boolean }; result: null };
 	"auth.cancel": { params: { flowId: string }; result: null };
-	/** 打开真终端（PTY）；同一 cwd 已有存活终端时复用，reused 为 true */
-	"terminal.open": { params: { cwd: string; cols: number; rows: number; /** null 明确指定本地；省略时兼容旧项目推断 */ hostId?: string | null; isolated?: boolean }; result: { terminalId: string; shell: string; reused: boolean } };
+	/** 本地交互式终端当前可用的 Shell 选项（非 Windows 仅返回默认）。 */
+	"terminal.shells": { params: undefined; result: import("./terminal-shell").TerminalShell[] };
+	/** 打开真终端（PTY）；项目默认窗格可复用同一 cwd、同一 Shell 选项的连接。 */
+	"terminal.open": { params: { cwd: string; cols: number; rows: number; /** null 明确指定本地；省略时兼容旧项目推断 */ hostId?: string | null; isolated?: boolean; /** 仅 Windows 本地终端可选择非默认 Shell */ shell?: import("./terminal-shell").TerminalShell }; result: { terminalId: string; shell: string; reused: boolean } };
 	"terminal.write": { params: { terminalId: string; data: string }; result: null };
 	"terminal.resize": { params: { terminalId: string; cols: number; rows: number }; result: null };
 	"terminal.close": { params: { terminalId: string }; result: null };
@@ -922,6 +929,7 @@ export type BackendPush =
 	/** 凭据或配置文件变更，界面应刷新模型与供应商列表 */
 	| { type: "config_changed" }
 	| { type: "projects_changed"; state: ProjectsState }
+	| { type: "project_services_changed"; projectId: string }
 	/** SSH 主机列表变更 */
 	| { type: "hosts_changed"; hosts: SshHost[] }
 	/** 技能 / 扩展变化，设置页与斜杠命令列表应刷新 */

@@ -39,6 +39,8 @@ import { ProjectStore, samePath } from "./projects";
 import { ProjectMemoryStore } from "./project-memory";
 import * as remoteFs from "./remote-fs";
 import { probeHost, sshBinary, sshRun } from "./ssh";
+import { ProjectServiceManager } from "./project-services";
+import { validateProjectServiceCommand } from "../worker/project-service-command";
 import { TerminalManager } from "./terminal";
 import {
 	createWorkspaceEntry,
@@ -106,6 +108,8 @@ export class Backend {
 	private readonly opsHandles = new Set<string>();
 	/** 本地预览服务：把项目根以只读 HTTP 暴露给内置浏览器 */
 	private readonly preview = new PreviewServer();
+	private readonly projectServices = new ProjectServiceManager((projectId) => this.push({ type: "project_services_changed", projectId }));
+	private readonly removingProjects = new Set<string>();
 
 	constructor(private readonly host: BackendHost) {
 		this.hosts = new HostStore(undefined, host.secrets);
@@ -149,6 +153,14 @@ export class Backend {
 		const project = await this.projects.findByPath(root);
 		if (!project?.hostId) return undefined;
 		return this.hosts.require(project.hostId);
+	}
+
+	private async startProjectService(projectId: string, command: string, source: "agent" | "user") {
+		validateProjectServiceCommand(command);
+		const { projects } = await this.projects.get();
+		const project = projects.find((item) => item.id === projectId);
+		if (!project || project.hostId || project.missing || this.removingProjects.has(projectId)) throw new Error("仅支持已导入、未移除的本地项目");
+		return this.projectServices.start(project.id, project.path, command, source);
 	}
 
 	onPush(listener: PushListener): () => void {
@@ -207,12 +219,16 @@ export class Backend {
 			}
 			case "projects.remove": {
 				const params = rawParams as BackendMethods["projects.remove"]["params"];
-				// 项目移除后其路径无从查起，先取出路径以便关闭该目录下的终端
-				const { projects } = await this.projects.get();
-				const removed = projects.find((p) => p.id === params.id);
-				const state = this.projectsChanged(await this.projects.remove(params.id));
-				if (removed) this.terminals.closeByCwd(removed.path, removed.hostId);
-				return state;
+				if (this.removingProjects.has(params.id)) throw new Error("项目正在移除");
+				this.removingProjects.add(params.id);
+				try {
+					const { projects } = await this.projects.get();
+					const removed = projects.find((p) => p.id === params.id);
+					await this.projectServices.removeProject(params.id);
+					const state = this.projectsChanged(await this.projects.remove(params.id));
+					if (removed) this.terminals.closeByCwd(removed.path, removed.hostId);
+					return state;
+				} finally { this.removingProjects.delete(params.id); }
 			}
 			case "projects.touch": {
 				const params = rawParams as BackendMethods["projects.touch"]["params"];
@@ -520,9 +536,11 @@ export class Backend {
 					if (host.auth === "password" && !host.password) throw new Error("该主机的密码未保存或无法解密，请在主机设置里重新填写");
 					await sshRun(host, "true", { timeoutMs: 20_000 });
 				} else if (!(await isDirectory(cwd))) throw new Error(`工作区不存在或不是文件夹：${cwd}`);
+				const project = !host ? await this.projects.findByPath(cwd) : undefined;
 				const opened = await this.workers.openSession(
 					{ ...params, cwd, ops: host ? { host, remoteCwd: params.cwd } : undefined },
 					{
+						onStartProjectService: project && !project.hostId ? (command) => this.startProjectService(project.id, command, "agent") : undefined,
 						onEvent: (handleId, event) => {
 							const out = this.opsHandles.has(handleId) && event.type === "session_changed" ? { ...event, state: this.opsPaths.state(event.state) } : event;
 							this.push({ type: "session_event", handleId, event: out });
@@ -580,6 +598,22 @@ export class Backend {
 				(await this.workers.getService()).post({ kind: "auth_cancel", flowId: params.flowId });
 				return null;
 			}
+			case "services.list": {
+				const { projectId } = rawParams as BackendMethods["services.list"]["params"];
+				return this.projectServices.list(projectId);
+			}
+			case "services.start": {
+				const { projectId, command } = rawParams as BackendMethods["services.start"]["params"];
+				return this.startProjectService(projectId, command, "user");
+			}
+			case "services.stop":
+			case "services.log": {
+				const { projectId, id } = rawParams as BackendMethods["services.stop"]["params"];
+				if (method === "services.log") return this.projectServices.log(projectId, id);
+				await this.projectServices.stop(projectId, id);
+				return null;
+			}
+			case "terminal.shells": return this.terminals.listShells();
 			case "terminal.open": {
 				const params = rawParams as BackendMethods["terminal.open"]["params"];
 				// 新客户端能明确指定本地；仅旧调用省略 hostId 时才按项目推断。
@@ -730,6 +764,6 @@ export class Backend {
 		this.monitor.dispose();
 		this.terminals.closeAll();
 		this.preview.closeAll();
-		await Promise.all([this.workers.shutdownAll(), this.terminalExtras.dispose(), this.transfers.dispose(), this.forwards.dispose()]);
+		await Promise.all([this.projectServices.shutdown(), this.workers.shutdownAll(), this.terminalExtras.dispose(), this.transfers.dispose(), this.forwards.dispose()]);
 	}
 }

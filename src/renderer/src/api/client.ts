@@ -122,6 +122,12 @@ export const api = {
 		thumbnail: (projectId: string, name: string, snapshot: string) => call("design.thumbnail", { projectId, name, snapshot }),
 	},
 
+	services: {
+		list: (projectId: string) => call("services.list", { projectId }),
+		start: (projectId: string, command: string) => call("services.start", { projectId, command }),
+		stop: (projectId: string, id: string) => call("services.stop", { projectId, id }),
+		log: (projectId: string, id: string) => call("services.log", { projectId, id }),
+	},
 	service: <C extends ServiceCommand>(command: C) => call("service.send", command) as Promise<CommandResult<C>>,
 
 	openSession: (cwd: string, approvalMode?: ApprovalMode, sessionPath?: string) =>
@@ -134,9 +140,11 @@ export const api = {
 		delete: (cwd: string, path: string) => call("sessions.delete", { cwd, path }),
 	},
 
-	/** 终端按 cwd 幂等：同一目录重复 open 会复用同一个 shell（远程路径由后端根据项目注册表自动识别） */
+	/** 项目默认窗格可重连已有 PTY；独立窗格始终有各自的 PTY。 */
 	terminal: {
-		open: (cwd: string, cols: number, rows: number, hostId?: string, isolated?: boolean) => call("terminal.open", { cwd, cols, rows, hostId: hostId ?? null, isolated }),
+		shells: () => call("terminal.shells", undefined),
+		open: (cwd: string, cols: number, rows: number, hostId?: string, isolated?: boolean, shell?: BackendMethods["terminal.open"]["params"]["shell"]) =>
+			call("terminal.open", { cwd, cols, rows, hostId: hostId ?? null, isolated, ...(shell ? { shell } : {}) }),
 		write: (terminalId: string, data: string) => call("terminal.write", { terminalId, data }),
 		resize: (terminalId: string, cols: number, rows: number) => call("terminal.resize", { terminalId, cols, rows }),
 		close: (terminalId: string) => call("terminal.close", { terminalId }),

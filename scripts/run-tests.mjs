@@ -45,6 +45,8 @@ const SUITES = [
 	{ name: "artifacts", file: "scripts/test-artifacts.mjs", needsBuild: false },
 	{ name: "session-store", file: "scripts/test-session-store.mjs", needsBuild: false },
 	{ name: "worker-manager", file: "scripts/test-worker-manager.mjs", needsBuild: false },
+	{ name: "project-services", file: "scripts/test-project-services.mjs", needsBuild: false },
+	{ name: "project-service-tool", file: "scripts/test-project-service-tool.mjs", needsBuild: false },
 	{ name: "test-results", file: "scripts/test-test-results.mjs", needsBuild: false },
 	{ name: "desktop-hardening", file: "scripts/test-desktop-hardening.mjs", needsBuild: false },
 	{ name: "subagent", file: "scripts/test-subagent.mjs", needsBuild: false },

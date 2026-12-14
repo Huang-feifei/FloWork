@@ -7,6 +7,7 @@ import {
 	getAgentDir,
 	type AgentSession,
 } from "@earendil-works/pi-coding-agent";
+import { START_PROJECT_SERVICE } from "../project-service-command";
 import { isProjectTrusted } from "../trust";
 import { confirmSubagentConnection } from "./connection-guard";
 import { isDirectory } from "./discovery";
@@ -106,7 +107,8 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 		// 子代理工具本身会从子会话的工具列表中排除，避免无限递归。
 		...(agent.systemPrompt.trim() ? { appendSystemPrompt: [agent.systemPrompt] } : {}),
 	});
-	const configuredTools = agent.tools?.filter((tool) => tool !== "subagent");
+	const excludedTools = ["subagent", START_PROJECT_SERVICE];
+	const configuredTools = agent.tools?.filter((tool) => !excludedTools.includes(tool));
 	const tools = configuredTools && configuredTools.length > 0 ? configuredTools : DEFAULT_AGENT_TOOLS;
 
 	let session: AgentSession | undefined;
@@ -124,7 +126,7 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 			model,
 			thinkingLevel,
 			tools,
-			excludeTools: ["subagent"],
+			excludeTools: excludedTools,
 		}));
 		signal?.throwIfAborted();
 		// 子会话没有交互界面；扩展按 JSON 模式绑定，和 pi 官方的无头子代理保持一致。

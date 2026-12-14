@@ -1,4 +1,5 @@
 /** Tabs and split panes describe a workspace; PTYs only exist after a connection is initiated. */
+import { isTerminalShell, TERMINAL_SHELL_LABELS, type TerminalShell } from "@shared/terminal-shell";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { isMac } from "../../lib/desktop";
@@ -9,8 +10,8 @@ import { TerminalExtras } from "./TerminalExtras";
 import { setTerminalDisposer } from "./terminal-disposer";
 import {
 	emptyTerminalLayout, MAX_TERMINAL_PANES, MAX_TERMINAL_TABS, readTerminalLayout, removeTerminalPane,
-	serializeTerminalLayout, splitTerminalPane, TERMINAL_LAYOUT_KEY, terminalPaneIds, terminalSelectionQuote,
-	validTerminalLocation, type SplitDirection, type TerminalLayout, type TerminalLayoutTab, type TerminalPaneNode, type TerminalSurface,
+	serializeTerminalLayout, setTerminalPaneShell, splitTerminalPane, TERMINAL_LAYOUT_KEY, terminalPaneIds, terminalPaneShell,
+	terminalSelectionQuote, validTerminalLocation, type SplitDirection, type TerminalLayout, type TerminalLayoutTab, type TerminalPaneNode, type TerminalSurface,
 } from "./terminal-layout";
 import {
 	disposeTerminalEntry, mountTerminalEntry, startTerminalEntry, subscribeTerminalRuntime, terminalEntry,
@@ -69,7 +70,7 @@ function activateTab(surface: TerminalSurface, tabId: string, paneId?: string): 
 	});
 }
 
-function createTab(surface: TerminalSurface, cwd: string, hostId?: string, projectDefault = false): TerminalLayoutTab | undefined {
+function createTab(surface: TerminalSurface, cwd: string, hostId?: string, projectDefault = false, shell?: TerminalShell): TerminalLayoutTab | undefined {
 	const state = layoutSnapshot();
 	if (!validTerminalLocation(cwd, hostId)) {
 		useApp.getState().pushNotice("warning", "终端需要有效的绝对工作目录。");
@@ -80,9 +81,23 @@ function createTab(surface: TerminalSurface, cwd: string, hostId?: string, proje
 		return undefined;
 	}
 	const paneId = crypto.randomUUID();
-	const tab: TerminalLayoutTab = { id: crypto.randomUUID(), cwd, hostId, root: { paneId }, activePaneId: paneId, ...(projectDefault ? { defaultPaneId: paneId } : {}) };
+	const root = { paneId, ...(!hostId && shell && shell !== "default" ? { shell } : {}) };
+	const tab: TerminalLayoutTab = { id: crypto.randomUUID(), cwd, hostId, root, activePaneId: paneId, ...(projectDefault ? { defaultPaneId: paneId } : {}) };
 	commitLayout({ ...state, tabs: [...state.tabs, tab], active: { ...state.active, [surface]: tab.id } });
 	return tab;
+}
+
+function connectPane(tab: TerminalLayoutTab, paneId = tab.activePaneId): void {
+	startTerminalEntry(paneId, tab.cwd, tab.hostId, paneId !== tab.defaultPaneId, terminalPaneShell(tab, paneId));
+}
+
+function updatePaneShell(tabId: string, paneId: string, shell: TerminalShell): void {
+	const state = layoutSnapshot();
+	const tab = state.tabs.find((item) => item.id === tabId);
+	const entry = terminalEntry(paneId);
+	if (!tab || (entry && entry.status !== "error" && entry.status !== "exited")) return;
+	const next = setTerminalPaneShell(tab, paneId, shell);
+	if (next !== tab) commitLayout({ ...state, tabs: state.tabs.map((item) => item === tab ? next : item) });
 }
 
 function dropTabs(predicate: (tab: TerminalLayoutTab) => boolean): void {
@@ -121,7 +136,7 @@ function splitPane(surface: TerminalSurface, tabId: string, direction: SplitDire
 	if (tab === next) return;
 	commitLayout({ ...state, active: { ...state.active, [surface]: tabId }, tabs: state.tabs.map((item) => item === tab ? next : item) });
 	// 离线窗格也能调整布局；只有从已连接的终端分屏才启动另一个独立连接。
-	if (terminalEntry(tab.activePaneId)?.status === "running") startTerminalEntry(newPaneId, tab.cwd, tab.hostId);
+	if (terminalEntry(tab.activePaneId)?.status === "running") connectPane(next, newPaneId);
 }
 
 export function disposeTerminal(cwd: string, hostId?: string): void {
@@ -161,9 +176,19 @@ function statusDot(status?: TerminalStatus): string {
 
 const CONTROL = "shrink-0 rounded px-1.5 py-0.5 text-muted hover:bg-panel-2 hover:text-fg disabled:pointer-events-none disabled:opacity-45";
 
-function TerminalPane({ tab, paneId, index, surface }: { tab: TerminalLayoutTab; paneId: string; index: number; surface: TerminalSurface }) {
+function ShellOptions({ available, selected }: { available: TerminalShell[]; selected: TerminalShell }) {
+	return <>
+		<option value="default">默认</option>
+		{available.filter((shell) => shell !== "default").map((shell) => <option key={shell} value={shell}>{TERMINAL_SHELL_LABELS[shell]}</option>)}
+		{selected !== "default" && !available.includes(selected) && <option value={selected} disabled>{TERMINAL_SHELL_LABELS[selected]}（不可用）</option>}
+	</>;
+}
+
+function TerminalPane({ tab, paneId, index, surface, shells }: { tab: TerminalLayoutTab; paneId: string; index: number; surface: TerminalSurface; shells: TerminalShell[] }) {
 	const entry = terminalEntry(paneId);
 	const selected = tab.activePaneId === paneId;
+	const shell = terminalPaneShell(tab, paneId) ?? "default";
+	const canReconnect = entry?.status === "error" || entry?.status === "exited";
 	const hostRef = useRef<HTMLDivElement>(null);
 	useEffect(() => {
 		if (entry && hostRef.current) return mountTerminalEntry(entry, hostRef.current);
@@ -172,10 +197,18 @@ function TerminalPane({ tab, paneId, index, surface }: { tab: TerminalLayoutTab;
 	const select = () => activateTab(surface, tab.id, paneId);
 	const connect = () => {
 		select();
-		startTerminalEntry(paneId, tab.cwd, tab.hostId, paneId !== tab.defaultPaneId);
+		connectPane(tab, paneId);
 	};
+	const shellPicker = !tab.hostId && (!entry || canReconnect) && (shells.length > 1 || shell !== "default") && (
+		<select aria-label={`窗格 ${index} 的 Shell`} title="选择连接时使用的 Shell" value={shell}
+			className={`${CONTROL} max-w-36 cursor-pointer bg-panel-2`} onChange={(event) => {
+				if (isTerminalShell(event.target.value)) updatePaneShell(tab.id, paneId, event.target.value);
+			}}>
+			<ShellOptions available={shells} selected={shell} />
+		</select>
+	);
 	return (
-		<section aria-label={`终端窗格 ${index}`} className={`flex min-h-0 min-w-0 flex-col overflow-hidden bg-term ${selected ? "ring-1 ring-inset ring-primary/50" : ""}`}>
+		<section aria-label={`终端窗格 ${index}`} className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-term ${selected ? "ring-1 ring-inset ring-primary/50" : ""}`}>
 			<div className={`flex h-6 shrink-0 items-center gap-1 border-b border-border px-1.5 text-[11px] ${selected ? "bg-panel-2" : "bg-term-bar"}`}>
 				<button type="button" onClick={select} aria-pressed={selected} className={CONTROL} title={`选中窗格 ${index}`}>
 					窗格 {index}
@@ -185,7 +218,7 @@ function TerminalPane({ tab, paneId, index, surface }: { tab: TerminalLayoutTab;
 					{entry?.error ?? statusText(entry)}{!entry?.error && entry?.shell ? ` · ${entry.shell}` : ""}
 				</span>
 				<div className="flex-1" />
-				{(entry?.status === "error" || entry?.status === "exited") && <button type="button" onClick={connect} className={CONTROL}>重新连接</button>}
+				{canReconnect && <>{shellPicker}<button type="button" onClick={connect} className={CONTROL}>重新连接</button></>}
 				<button type="button" aria-label={`关闭窗格 ${index}`} title={`关闭窗格 ${index}`} onClick={() => closePane(tab.id, paneId)} className={`${CONTROL} hover:text-err`}>✕</button>
 			</div>
 			{entry ? (
@@ -193,6 +226,7 @@ function TerminalPane({ tab, paneId, index, surface }: { tab: TerminalLayoutTab;
 			) : (
 				<div className="grid min-h-0 flex-1 content-center justify-items-center gap-1 overflow-auto px-2 text-[12px] text-muted">
 					<span>此窗格尚未连接</span>
+					{shellPicker}
 					<Button size="sm" onClick={connect}>连接</Button>
 				</div>
 			)}
@@ -200,27 +234,28 @@ function TerminalPane({ tab, paneId, index, surface }: { tab: TerminalLayoutTab;
 	);
 }
 
-function PaneTree({ tab, node, paneIds, surface }: { tab: TerminalLayoutTab; node: TerminalPaneNode; paneIds: string[]; surface: TerminalSurface }) {
-	if ("paneId" in node) return <TerminalPane tab={tab} paneId={node.paneId} index={paneIds.indexOf(node.paneId) + 1} surface={surface} />;
+function PaneTree({ tab, node, paneIds, surface, shells }: { tab: TerminalLayoutTab; node: TerminalPaneNode; paneIds: string[]; surface: TerminalSurface; shells: TerminalShell[] }) {
+	if ("paneId" in node) return <TerminalPane tab={tab} paneId={node.paneId} index={paneIds.indexOf(node.paneId) + 1} surface={surface} shells={shells} />;
 	return (
 		<div className={`grid min-h-0 min-w-0 flex-1 gap-px overflow-hidden bg-border ${node.direction === "columns" ? "grid-cols-2 grid-rows-1" : "grid-cols-1 grid-rows-2"}`}>
-			<PaneTree tab={tab} node={node.first} paneIds={paneIds} surface={surface} />
-			<PaneTree tab={tab} node={node.second} paneIds={paneIds} surface={surface} />
+			<PaneTree tab={tab} node={node.first} paneIds={paneIds} surface={surface} shells={shells} />
+			<PaneTree tab={tab} node={node.second} paneIds={paneIds} surface={surface} shells={shells} />
 		</div>
 	);
 }
 
-function ConnectDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (cwd: string, hostId?: string) => void }) {
+function ConnectDialog({ onClose, onOpen, shells }: { onClose: () => void; onOpen: (cwd: string, hostId?: string, shell?: TerminalShell) => void; shells: TerminalShell[] }) {
 	const hosts = useApp((s) => s.hosts);
 	const projectCwd = useApp((s) => s.cwd);
 	const projectHostId = useApp((s) => s.projects.projects.find((p) => p.id === s.activeProjectId)?.hostId);
 	const localCwd = projectHostId ? "" : projectCwd ?? "";
 	const [hostId, setHostId] = useState("");
 	const [dir, setDir] = useState(localCwd);
+	const [shell, setShell] = useState<TerminalShell>("default");
 	return (
 		<Modal title="新建终端连接" width="w-[460px]" onClose={onClose} footer={<>
 			<Button onClick={onClose}>取消</Button>
-			<Button variant="primary" disabled={!validTerminalLocation(dir.trim(), hostId || undefined)} onClick={() => onOpen(dir.trim(), hostId || undefined)}>打开终端</Button>
+			<Button variant="primary" disabled={!validTerminalLocation(dir.trim(), hostId || undefined)} onClick={() => onOpen(dir.trim(), hostId || undefined, hostId ? undefined : shell)}>打开终端</Button>
 		</>}>
 			<div className="space-y-3">
 				<Field label="主机">
@@ -237,6 +272,11 @@ function ConnectDialog({ onClose, onOpen }: { onClose: () => void; onOpen: (cwd:
 				<Field label="起始目录" hint={hostId ? "服务器上的绝对路径" : "本机上的绝对路径"}>
 					<Input value={dir} onChange={(event) => setDir(event.target.value)} placeholder={hostId ? "/root" : localCwd} />
 				</Field>
+				{!hostId && shells.length > 1 && <Field label="Shell" hint="仅用于此窗格，不影响 Agent 的 Shell 设置。">
+					<Select value={shell} onChange={(event) => { if (isTerminalShell(event.target.value)) setShell(event.target.value); }}>
+						<ShellOptions available={shells} selected={shell} />
+					</Select>
+				</Field>}
 				{!hosts.length && <div className="text-[12px] text-muted">还没有远程主机。请先在「远程」工作台中新建主机。</div>}
 			</div>
 		</Modal>
@@ -287,8 +327,16 @@ export function TerminalTab({ remote }: { remote?: {
 	const { request, onRequestHandled } = remote ?? {};
 	const handledRequest = useRef<RemoteTerminalRequest | null>(null);
 	const [connecting, setConnecting] = useState(false);
+	const [shells, setShells] = useState<TerminalShell[]>([]);
 	const state = useSyncExternalStore(subscribeLayout, layoutSnapshot);
 	useSyncExternalStore(subscribeTerminalRuntime, terminalRuntimeSnapshot);
+
+	useEffect(() => {
+		if (surface !== "panel") return;
+		let mounted = true;
+		void api.terminal.shells().then((available) => { if (mounted) setShells(available); }).catch(() => undefined);
+		return () => { mounted = false; };
+	}, [surface]);
 
 	useEffect(() => {
 		if (surface !== "panel" || !cwd) return;
@@ -299,7 +347,7 @@ export function TerminalTab({ remote }: { remote?: {
 		}
 		const tab = createTab(surface, cwd, hostId, true);
 		// 仅首次打开的本地项目保留懒启动；恢复布局与进入远程项目面板都不连接。
-		if (tab && !hostId) startTerminalEntry(tab.activePaneId, tab.cwd, undefined, false);
+		if (tab && !hostId) connectPane(tab);
 	}, [cwd, hostId, surface]);
 
 	useEffect(() => {
@@ -312,7 +360,7 @@ export function TerminalTab({ remote }: { remote?: {
 		const tab = matchingTab(request.cwd, request.hostId, "remote") ?? createTab("remote", request.cwd, request.hostId);
 		if (tab) {
 			activateTab("remote", tab.id);
-			startTerminalEntry(tab.activePaneId, tab.cwd, tab.hostId, tab.activePaneId !== tab.defaultPaneId);
+			connectPane(tab);
 			if (terminalEntry(tab.activePaneId)?.status === "running") useApp.getState().rememberRemoteHost(request.hostId);
 		}
 		onRequestHandled?.();
@@ -324,9 +372,9 @@ export function TerminalTab({ remote }: { remote?: {
 	const active = tabs.find((tab) => tab.id === state.active[surface]) ?? tabs[0];
 	const paneIds = active ? terminalPaneIds(active.root) : [];
 	const activeEntry = active ? terminalEntry(active.activePaneId) : undefined;
-	const add = (dir: string, host?: string) => {
-		const tab = createTab(surface, dir, host);
-		if (tab) startTerminalEntry(tab.activePaneId, dir, host);
+	const add = (dir: string, host?: string, shell?: TerminalShell) => {
+		const tab = createTab(surface, dir, host, false, shell);
+		if (tab) connectPane(tab);
 	};
 
 	return (
@@ -355,13 +403,13 @@ export function TerminalTab({ remote }: { remote?: {
 			</div>
 			{active ? <>
 				<div role="group" aria-label="终端布局操作" className="flex min-w-0 shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b border-border px-2 py-0.5 text-[11px]">
-					<button type="button" className={CONTROL} disabled={state.tabs.length >= MAX_TERMINAL_TABS} onClick={() => add(active.cwd, active.hostId)} title="在同一主机和目录中打开独立连接">新建同目录终端</button>
+					<button type="button" className={CONTROL} disabled={state.tabs.length >= MAX_TERMINAL_TABS} onClick={() => add(active.cwd, active.hostId, terminalPaneShell(active, active.activePaneId))} title="在同一主机和目录中打开独立连接">新建同目录终端</button>
 					<button type="button" className={CONTROL} disabled={paneIds.length >= MAX_TERMINAL_PANES} onClick={() => splitPane(surface, active.id, "columns")}>向右分屏</button>
 					<button type="button" className={CONTROL} disabled={paneIds.length >= MAX_TERMINAL_PANES} onClick={() => splitPane(surface, active.id, "rows")}>向下分屏</button>
 					<button type="button" className={CONTROL} disabled={!activeEntry?.hasSelection} onMouseDown={(event) => event.preventDefault()} onClick={() => quoteSelection(activeEntry)} title="仅把当前窗格的选区追加到 Agent 草稿，不发送">引用到 Agent 草稿</button>
 				</div>
 				<div className="flex min-h-0 min-w-0 flex-1 overflow-hidden p-px" key={active.id}>
-					<PaneTree tab={active} node={active.root} paneIds={paneIds} surface={surface} />
+					<PaneTree tab={active} node={active.root} paneIds={paneIds} surface={surface} shells={shells} />
 				</div>
 			</> : remote ? (
 				<div className="fw-remote-empty flex-1">
@@ -375,7 +423,7 @@ export function TerminalTab({ remote }: { remote?: {
 					<div className="text-faint">按 {isMac ? "⌘`" : "Ctrl+`"} 收起本面板。</div>
 				</div>
 			)}
-			{connecting && <ConnectDialog onClose={() => setConnecting(false)} onOpen={(dir, host) => { setConnecting(false); add(dir, host); }} />}
+			{connecting && <ConnectDialog shells={shells} onClose={() => setConnecting(false)} onOpen={(dir, host, shell) => { setConnecting(false); add(dir, host, shell); }} />}
 		</div>
 	);
 }

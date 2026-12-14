@@ -11,15 +11,20 @@ const work = mkdtempSync(join(root, "out/test-worker-manager-"));
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 const policy = { requestMs: 40, operationMs: 90, packageMs: 180, heartbeatMs: 10 };
 class FakeWorker {
-	messages = []; killed = 0; ping = true; autoExit = true; throwSend = false;
+	messages = []; projectResults = []; killed = 0; ping = true; autoExit = true; throwSend = false;
 	postMessage(m) {
-		if (m.kind === "init") queueMicrotask(() => this.emit({ kind: "ready", state: { sessionId: "fixture", cwd: m.init.cwd } }));
+		if (m.kind === "init") {
+			this.init = m;
+			queueMicrotask(() => this.emit({ kind: "ready", state: { sessionId: "fixture", cwd: m.init.cwd, workMode: "execute" } }));
+		}
+		if (m.kind === "start_project_service_result") this.projectResults.push(m);
 		if (m.kind === "shutdown") queueMicrotask(() => this.exit?.(0));
 		if (m.kind !== "command") return;
 		if (this.throwSend) throw new Error("post failed");
 		this.messages.push(m);
 		if (m.command.type === "ping" && this.ping) queueMicrotask(() => this.reply(m, "pong"));
 		if (m.command.type === "validate_session") queueMicrotask(() => this.reply(m, { path: m.command.path }));
+		if (m.command.type === "respond_ext_ui") queueMicrotask(() => this.reply(m, null));
 	}
 	onMessage(fn) { this.emit = fn; }
 	onSpawn(fn) { queueMicrotask(fn); }
@@ -142,5 +147,73 @@ try {
 		await assert.rejects(manager.openSession({ cwd: work, sessionPath: old }, { onEvent() {}, onExit() {} }), /已打开/, "迟到的换记录事件不能解锁旧文件");
 		first.exit(1); await manager.shutdownAll();
 	}
-	console.log("WORKER MANAGER REGRESSION OK（超时 / 取消 / 心跳 / 人工交互 / 不重试 / 保锁 / 队列恢复）");
+	{
+		const proc = new FakeWorker(), events = [], starts = [];
+		let complete;
+		const manager = new WorkerManager(() => proc, undefined, { ...policy, projectServiceApprovalMs: 80 });
+		const { handleId } = await manager.openSession({ cwd: work, approvalMode: "auto" }, {
+			onEvent: (_id, event) => events.push(event), onExit() {},
+			onStartProjectService(...args) {
+				starts.push(args);
+				return new Promise((resolve) => { complete = resolve; });
+			},
+		});
+		const request = (id, command = "npm run dev") => proc.emit({ kind: "start_project_service", id, command, cwd: "forged-cwd" });
+		const approve = (id) => manager.sendToSession(handleId, { type: "respond_ext_ui", id, confirmed: true });
+		const lastDialog = () => events.findLast((event) => event.type === "ext_ui_request").request;
+		const result = () => proc.projectResults.at(-1);
+		assert.equal(proc.init.projectServiceEnabled, true);
+		request("waiting");
+		const waiting = lastDialog();
+		assert.ok(waiting.message.includes(work));
+		assert.ok(!waiting.message.includes("forged-cwd"));
+		request("waiting");
+		assert.equal(events.filter((event) => event.type === "ext_ui_request").length, 1, "重复的 pending 请求不再创建审批");
+		proc.emit({ kind: "cancel_start_project_service", id: "waiting" });
+		assert.equal(events.at(-1).id, waiting.id);
+		assert.match(result().error, /取消.*未启动/);
+		await approve(waiting.id);
+		assert.equal(starts.length, 0, "取消后的迟到批准不启动");
+		request("approval-timeout");
+		const expired = lastDialog();
+		await sleep(150);
+		assert.match(result().error, /审批超时.*未启动/);
+		await approve(expired.id);
+		assert.equal(starts.length, 0);
+		request("start-timeout");
+		const started = lastDialog();
+		await approve(started.id);
+		await approve(started.id);
+		assert.deepEqual(starts, [["npm run dev"]]);
+		await sleep(150);
+		assert.match(result().error, /超时.*可能已发生.*不会自动重试/);
+		const count = proc.projectResults.length;
+		complete({ id: "late" });
+		await sleep(1);
+		assert.equal(proc.projectResults.length, count, "迟到的启动结果不再发送");
+		request("daemonize", "docker compose up -d");
+		assert.match(result().error, /不接受后台运行/);
+		proc.emit({ kind: "event", event: { type: "work_mode_changed", mode: "plan" } });
+		request("plan");
+		assert.match(result().error, /执行模式/);
+		proc.emit({ kind: "event", event: { type: "work_mode_changed", mode: "execute" } });
+		request("close");
+		const closing = lastDialog();
+		await manager.closeSession(handleId);
+		assert.equal(events.at(-1).id, closing.id);
+		assert.match(result().error, /关闭.*未启动/);
+		assert.equal(starts.length, 1);
+	}
+	for (const init of [{ role: "service", cwd: work }, { role: "session", cwd: work, ops: { remoteCwd: "/remote" } }]) {
+		const proc = new FakeWorker();
+		const { client } = await WorkerClient.start(() => proc, init, {
+			onEvent() { assert.fail("非本地父会话不弹审批"); },
+			onStartProjectService() { assert.fail("非本地父会话不得调用启动回调"); },
+		}, policy);
+		assert.equal(proc.init.projectServiceEnabled, false);
+		proc.emit({ kind: "start_project_service", id: "unauthorized", command: "npm run dev" });
+		assert.equal(proc.projectResults[0].ok, false);
+		await client.shutdown();
+	}
+	console.log("WORKER MANAGER REGRESSION OK（超时 / 取消 / 心跳 / 人工交互 / 不重试 / 保锁 / 队列恢复 / 项目服务审批）");
 } finally { rmSync(work, { recursive: true, force: true }); }

@@ -5,11 +5,12 @@
  * 两种终端均按 cwd 归属；项目被移除或后端关闭时一起结束。输出不回放。
  */
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve, win32 } from "node:path";
 import { spawn as spawnPty, type IPty } from "node-pty";
 import type { BackendMethods, BackendPush, SshHost } from "@shared/protocol";
+import { isTerminalShell, TERMINAL_SHELL_LABELS, TERMINAL_SHELLS, type TerminalShell } from "@shared/terminal-shell";
 import { isDirectory } from "./fs";
 import { findGitBash, withGitBashOnPath } from "./git-bash";
 import { getPiAgentDir } from "./paths";
@@ -38,6 +39,8 @@ interface TerminalEntry {
 	id: string;
 	cwd: string;
 	shell: string;
+	/** 本地窗格请求的选项；不用于 SSH。 */
+	shellChoice?: TerminalShell;
 	/** 所属远程主机；本地终端为 undefined */
 	hostId?: string;
 	isolated: boolean;
@@ -61,22 +64,60 @@ function settingsShellPath(): string | undefined {
 	return undefined;
 }
 
-/** 解析顺序：settings.json 的 shellPath → Windows 自动识别的 Git Bash → $SHELL → 非 Windows 兜底 /bin/bash */
-function resolveShell(): { path: string; args: string[] } {
-	const candidates = [
-		settingsShellPath(),
-		process.platform === "win32" ? findGitBash() : null,
-		process.env.SHELL,
-		process.platform === "win32" ? null : "/bin/bash",
-	];
-	const shell = candidates.find((candidate): candidate is string => !!candidate?.trim());
-	if (!shell) {
-		throw new Error("未找到可用的 bash：请安装 Git for Windows，或在设置里填写 shellPath");
+type WindowsTerminalShell = Exclude<TerminalShell, "default">;
+
+function availableWindowsExe(path: string | null | undefined): path is string {
+	if (!path || !win32.isAbsolute(path)) return false;
+	try {
+		return statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
+	} catch {
+		return false;
 	}
-	// bash 加 -i 才会加载提示符与 .bashrc；其它 shell 的参数约定不同，不猜
-	const name = basename(shell).toLowerCase();
-	const args = name === "bash" || name === "bash.exe" ? ["-i"] : [];
-	return { path: shell, args };
+}
+
+function windowsExeUnder(root: string | undefined, ...segments: string[]): string | undefined {
+	return root && win32.isAbsolute(root) ? win32.join(root, ...segments) : undefined;
+}
+
+function findWindowsShell(shell: WindowsTerminalShell): string | undefined {
+	const env = process.env;
+	const systemRoot = env.SystemRoot || env.WINDIR;
+	switch (shell) {
+		case "git-bash": {
+			const path = findGitBash();
+			return availableWindowsExe(path) ? path : undefined;
+		}
+		case "windows-powershell":
+			return ["Sysnative", "System32"].map((dir) => windowsExeUnder(systemRoot, dir, "WindowsPowerShell", "v1.0", "powershell.exe"))
+				.find(availableWindowsExe);
+		case "cmd":
+			return [windowsExeUnder(systemRoot, "System32", "cmd.exe"),
+				env.ComSpec && win32.basename(env.ComSpec).toLowerCase() === "cmd.exe" ? env.ComSpec : undefined].find(availableWindowsExe);
+		case "powershell-7":
+			return [
+				...[env.ProgramW6432, env.ProgramFiles, env["ProgramFiles(x86)"]].map((root) => windowsExeUnder(root, "PowerShell", "7", "pwsh.exe")),
+				windowsExeUnder(env.LOCALAPPDATA, "Programs", "PowerShell", "7", "pwsh.exe"),
+				...(env.PATH ?? "").split(";").map((dir) => windowsExeUnder(dir.trim().replace(/^"(.*)"$/, "$1"), "pwsh.exe")),
+			].find(availableWindowsExe);
+	}
+}
+
+function resolveShell(choice: TerminalShell): { path: string; args: string[]; gitBash?: true } {
+	if (process.platform === "win32") {
+		// Windows 的交互终端独立于 Agent 的 Bash shellPath，未安装 Git 时仍可正常打开。
+		for (const shell of choice === "default" ? TERMINAL_SHELLS : [choice]) {
+			if (shell === "default") continue;
+			const path = findWindowsShell(shell);
+			if (path) return shell === "git-bash" ? { path, args: ["-i"], gitBash: true } : { path, args: [] };
+		}
+		throw new Error(choice === "default" ? "未找到可用的 Windows Shell" : `${TERMINAL_SHELL_LABELS[choice]} 不可用，请选择其他 Shell`);
+	}
+	if (choice !== "default") throw new Error("此 Shell 选项仅适用于 Windows 本地终端");
+	// 非 Windows 沿用既有的 shellPath → $SHELL → /bin/bash。
+	const envShell = process.env.SHELL;
+	const path = settingsShellPath() || (envShell?.trim() ? envShell : "/bin/bash");
+	const name = basename(path).toLowerCase();
+	return { path, args: name === "bash" || name === "bash.exe" ? ["-i"] : [] };
 }
 
 export class TerminalManager {
@@ -96,6 +137,11 @@ export class TerminalManager {
 
 	has(id: string): boolean {
 		return this.terminals.has(id);
+	}
+
+	listShells(): TerminalShell[] {
+		if (process.platform !== "win32") return ["default"];
+		return TERMINAL_SHELLS.filter((shell) => shell === "default" || !!findWindowsShell(shell));
 	}
 
 	/** Isolated panes cannot reattach after a renderer reload; do not leave their PTYs running invisibly. */
@@ -135,12 +181,14 @@ export class TerminalManager {
 		if (!(await isDirectory(cwd))) throw new Error(`终端的工作目录不存在或不是文件夹：${cwd}`);
 		assertAttached();
 
+		const shellChoice = params.shell === undefined ? "default" : params.shell;
+		if (!isTerminalShell(shellChoice)) throw new Error("未知的终端 Shell 选项");
 		const existing = params.isolated === true ? undefined : [...this.terminals.values()].find(
 			(entry) => !entry.isolated && !entry.hostId && samePath(entry.cwd, cwd),
 		);
-		if (existing) return { terminalId: existing.id, shell: existing.shell, reused: true };
+		if (existing?.shellChoice === shellChoice) return { terminalId: existing.id, shell: existing.shell, reused: true };
 
-		const { path: shell, args } = resolveShell();
+		const { path: shell, args, gitBash } = resolveShell(shellChoice);
 		const cols = clamp(params.cols, MIN_COLS, MAX_COLS, DEFAULT_COLS);
 		const rows = clamp(params.rows, MIN_ROWS, MAX_ROWS, DEFAULT_ROWS);
 		const id = randomUUID();
@@ -152,12 +200,14 @@ export class TerminalManager {
 				rows,
 				cwd,
 				// Git Bash 的 bin 必须在 PATH 最前面，否则子进程里的 git 等工具会落到 WSL 的 bash
-				env: { ...withGitBashOnPath(process.env), TERM: "xterm-256color" },
+				env: { ...(gitBash ? withGitBashOnPath(process.env) : process.env), TERM: "xterm-256color" },
 			});
 		} catch (error) {
 			throw new Error(`无法启动 shell（${shell}）：${error instanceof Error ? error.message : String(error)}`);
 		}
-		return this.attach({ id, cwd, shell, isolated: params.isolated === true, pty: child });
+		// 每个 cwd 只保留一个可重新接管的本地 PTY。新 Shell 启动成功后才替换旧连接。
+		if (existing) this.close({ terminalId: existing.id });
+		return this.attach({ id, cwd, shell, shellChoice, isolated: params.isolated === true, pty: child });
 	}
 
 	/** 远程终端：直接 spawn `ssh -tt`，远程侧 cd 到项目目录后起登录 shell */

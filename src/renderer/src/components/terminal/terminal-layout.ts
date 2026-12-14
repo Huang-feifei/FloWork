@@ -1,11 +1,14 @@
-/** 终端布局只保存位置和界面标识。PTY id、连接状态、输入与输出均不进入此模块。 */
+/** 终端布局只保存位置、界面标识和 Shell 选项。PTY id、连接状态、输入与输出均不进入此模块。 */
+import { isTerminalShell, type TerminalShell } from "@shared/terminal-shell";
+
 export const TERMINAL_LAYOUT_KEY = "fw-terminal-layout";
 export const MAX_TERMINAL_TABS = 24;
 export const MAX_TERMINAL_PANES = 8;
 
 export type SplitDirection = "columns" | "rows";
 export type TerminalSurface = "panel" | "remote";
-export type TerminalPaneNode = { paneId: string } | {
+export type TerminalPaneLeaf = { paneId: string; shell?: TerminalShell };
+export type TerminalPaneNode = TerminalPaneLeaf | {
 	direction: SplitDirection;
 	first: TerminalPaneNode;
 	second: TerminalPaneNode;
@@ -35,13 +38,34 @@ export function terminalPaneIds(node: TerminalPaneNode): string[] {
 	return "paneId" in node ? [node.paneId] : [...terminalPaneIds(node.first), ...terminalPaneIds(node.second)];
 }
 
+export function terminalPaneShell(tab: TerminalLayoutTab, paneId: string): TerminalShell | undefined {
+	if (tab.hostId) return undefined;
+	const find = (node: TerminalPaneNode): TerminalShell | undefined => "paneId" in node
+		? node.paneId === paneId ? node.shell : undefined
+		: find(node.first) ?? find(node.second);
+	return find(tab.root);
+}
+
+function mapTerminalPane(node: TerminalPaneNode, paneId: string, update: (leaf: TerminalPaneLeaf) => TerminalPaneNode): TerminalPaneNode {
+	if ("paneId" in node) return node.paneId === paneId ? update(node) : node;
+	const first = mapTerminalPane(node.first, paneId, update);
+	const second = mapTerminalPane(node.second, paneId, update);
+	return first === node.first && second === node.second ? node : { ...node, first, second };
+}
+
+export function setTerminalPaneShell(tab: TerminalLayoutTab, paneId: string, choice: TerminalShell): TerminalLayoutTab {
+	if (tab.hostId) return tab;
+	const shell = choice === "default" ? undefined : choice;
+	const root = mapTerminalPane(tab.root, paneId, (leaf) => leaf.shell === shell ? leaf : { paneId, ...(shell ? { shell } : {}) });
+	return root === tab.root ? tab : { ...tab, root };
+}
+
 export function splitTerminalPane(tab: TerminalLayoutTab, paneId: string, newPaneId: string, direction: SplitDirection): TerminalLayoutTab {
 	const ids = terminalPaneIds(tab.root);
 	if (ids.length >= MAX_TERMINAL_PANES || !ids.includes(paneId) || ids.includes(newPaneId)) return tab;
-	const split = (node: TerminalPaneNode): TerminalPaneNode => "paneId" in node
-		? node.paneId === paneId ? { direction, first: node, second: { paneId: newPaneId } } : node
-		: { ...node, first: split(node.first), second: split(node.second) };
-	return { ...tab, root: split(tab.root), activePaneId: newPaneId };
+	const root = mapTerminalPane(tab.root, paneId, (leaf) => ({ direction, first: leaf,
+		second: { paneId: newPaneId, ...(!tab.hostId && leaf.shell ? { shell: leaf.shell } : {}) } }));
+	return { ...tab, root, activePaneId: newPaneId };
 }
 
 export function removeTerminalPane(tab: TerminalLayoutTab, paneId: string): TerminalLayoutTab | null {
@@ -91,7 +115,8 @@ function sanitizeLayout(value: unknown): TerminalLayout {
 			if ("paneId" in node) {
 				if (!layoutString(node.paneId, 128) || paneIds.has(node.paneId) || seenPaneIds.has(node.paneId)) return undefined;
 				paneIds.add(node.paneId);
-				return { paneId: node.paneId };
+				const shell = !hostId && isTerminalShell(node.shell) && node.shell !== "default" ? node.shell : undefined;
+				return { paneId: node.paneId, ...(shell ? { shell } : {}) };
 			}
 			if (node.direction !== "columns" && node.direction !== "rows") return undefined;
 			const first = parseNode(node.first, depth + 1);

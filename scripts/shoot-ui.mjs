@@ -3,7 +3,8 @@
  *
  *   node scripts/shoot-ui.mjs <输出目录> [前缀] [场景名…]
  *
- * 会注入 scripts/mock-transcript.js 中的示例会话；不会调用模型，也不修改配置。
+ * 部分场景注入 scripts/mock-transcript.js 中的示例会话；不会调用模型，也不修改用户配置。
+ * project-processes 使用临时本地项目，经真实 IPC 验收项目进程和终端 Shell 列表。
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -14,6 +15,7 @@ import { root } from "./runtime.mjs";
 import { imageStudioRegression, seedImageStudioCache } from "./image-studio-fixtures.mjs";
 import { imageLibraryRegression } from "./image-library-fixtures.mjs";
 import { projectMemoryRegression } from "./project-memory-fixtures.mjs";
+import { projectProcessesEnvironment, projectProcessesRegression, seedProjectProcesses } from "./project-processes-fixtures.mjs";
 import { subagentDockRegression } from "./subagent-dock-fixtures.mjs";
 import { conversationLayoutRegression } from "./conversation-layout-fixtures.mjs";
 import { sidebarHistoryRegression } from "./sidebar-history-fixtures.mjs";
@@ -496,6 +498,7 @@ const verifyIdeLayout = (theme) => `(async () => {
 
 const startSession = `window.__floworkStore.setState(s => ({ messages: [], toolRuns: {}, rightPanel: 'execution', railVisible: false, state: { ...s.state, sessionName: '', messageCount: 0 } }))`;
 const scenes = {
+	"project-processes": [{ js: projectProcessesRegression, wait: 100 }],
 	"project-memory": [mock, { js: projectMemoryRegression, wait: 120 }],
 	"project-memory-dark": [mock, `document.documentElement.dataset.theme = "dark"`, { js: projectMemoryRegression, wait: 120 }],
 	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
@@ -541,6 +544,8 @@ const scenes = {
 		await until(() => !panel() && button().getAttribute('aria-expanded') === 'false', '原快捷键未收起终端');
 		button().click();
 		await until(panel, '未能再次打开终端');
+		const pane = await until(() => panel()?.querySelector('[aria-label="终端窗格 1"]'), '未加载终端窗格');
+		if (Math.abs(pane.clientWidth - pane.parentElement.clientWidth) > 2) throw new Error('单个终端窗格未填满可用宽度');
 	})()`, wait: 100 }],
 	settings: [{ js: `${setView("settings")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '设置') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('设置页未加载'); })()`, wait: 180 }],
 	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
@@ -562,8 +567,10 @@ if (requested.some((name) => !Object.hasOwn(scenes, name))) throw new Error(`未
 for (const [name, steps] of selectedScenes) {
 	const temp = mkdtempSync(join(tmpdir(), "flowork-shot-"));
 	const isRemoteScene = name === "remote" || name === "remote-dark";
+	const isProjectProcessesScene = name === "project-processes";
 	try {
 		for (const dir of ["home", "data", "agent"]) mkdirSync(join(temp, dir), { recursive: true });
+		const cwd = isProjectProcessesScene ? seedProjectProcesses(temp) : root;
 		if (isRemoteScene) {
 			writeFileSync(join(temp, "data", "hosts.json"), JSON.stringify({ version: 1, hosts: remoteHosts }));
 		}
@@ -578,7 +585,7 @@ for (const [name, steps] of selectedScenes) {
 		writeFileSync(stepsFile, JSON.stringify(steps));
 		const out = join(outDir, `${prefix}-${name}.png`);
 		const env = {
-			...process.env,
+			...(isProjectProcessesScene ? projectProcessesEnvironment(temp) : process.env),
 			HOME: join(temp, "home"),
 			USERPROFILE: join(temp, "home"),
 			FLOWORK_DATA_DIR: join(temp, "data"),
@@ -589,11 +596,13 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isProjectProcessesScene || isRemoteScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;
-		const r = spawnSync(electronPath, [root, "--ui-screenshot"], { env, cwd: root, encoding: "utf8", timeout: 60_000 });
+		// The fixture needs only file: and IPC. Disable Chromium background requests and fail host resolution/proxying closed.
+		const offline = isProjectProcessesScene ? ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://flowork-ui-offline.invalid:9"] : [];
+		const r = spawnSync(electronPath, [root, "--ui-screenshot", ...offline], { env, cwd, encoding: "utf8", timeout: 60_000 });
 		console.log(r.status === 0 ? `✓ ${out}` : `✗ ${name}: ${r.error || r.stderr || r.stdout}`);
 		if (r.status !== 0) process.exitCode = 1;
 	} finally { rmSync(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }

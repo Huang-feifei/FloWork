@@ -1,12 +1,8 @@
-/**
- * 底部面板：终端 / 输出 / pi 日志三个页签。
- *
- * 终端页签是真正的交互式 shell（见 TerminalPanel.tsx），另外两个页签只读会话状态。
- * 用紧凑页签切换终端和两个只读视图。
- */
+/** 底部面板：交互式终端、会话输出与诊断，以及本地项目进程。 */
 import { useMemo } from "react";
 import { type BottomTab, useApp } from "../../store";
 import { Icon } from "../Icon";
+import { ProjectProcessesTab } from "./ProjectProcessesTab";
 import { TerminalTab } from "./TerminalPanel";
 import "./conversation-workbench.css";
 
@@ -14,6 +10,7 @@ const TABS: Array<{ id: BottomTab; label: string }> = [
 	{ id: "terminal", label: "终端" },
 	{ id: "output", label: "输出" },
 	{ id: "logs", label: "pi 日志" },
+	{ id: "project-processes", label: "项目进程" },
 ];
 
 /** 输出：本会话里 pi 执行过的工具与它们的耗时 */
@@ -144,6 +141,7 @@ export function BottomPanel() {
 			{tab === "terminal" && <TerminalTab />}
 			{tab === "output" && <OutputTab />}
 			{tab === "logs" && <LogsTab />}
+			{tab === "project-processes" && <ProjectProcessesTab />}
 		</section>
 	);
 }

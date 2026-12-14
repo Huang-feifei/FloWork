@@ -10,6 +10,7 @@
  * pi 或扩展崩溃只会结束本进程，不影响界面与后端。
  */
 import type { AnyCommand, MainToWorker, SessionCommand, ServiceCommand, WorkerToMain } from "@shared/protocol";
+import { ProjectServiceBridge } from "./project-service";
 import { ServiceHost } from "./service-host";
 import { errorText, SessionHost } from "./session-host";
 
@@ -48,6 +49,7 @@ const send = (message: WorkerToMain) => channel.send(message);
 
 let sessionHost: SessionHost | undefined;
 let serviceHost: ServiceHost | undefined;
+let projectService: ProjectServiceBridge | undefined;
 
 const SERVICE_COMMANDS = new Set<AnyCommand["type"]>([
 	"ping",
@@ -101,7 +103,8 @@ channel.onMessage((message) => {
 				send({ kind: "ready" });
 				return;
 			}
-			sessionHost = new SessionHost((event) => send({ kind: "event", event }), approvalMode);
+			if (message.projectServiceEnabled && !ops) projectService = new ProjectServiceBridge(send);
+			sessionHost = new SessionHost((event) => send({ kind: "event", event }), approvalMode, projectService);
 			sessionHost.init(cwd, sessionPath, ops).then(
 				(state) => send({ kind: "ready", state }),
 				(error: unknown) => send({ kind: "init_error", error: errorText(error) }),
@@ -116,6 +119,9 @@ channel.onMessage((message) => {
 			return;
 		case "auth_cancel":
 			getServiceHost().cancelFlow(message.flowId);
+			return;
+		case "start_project_service_result":
+			projectService?.answer(message);
 			return;
 		case "shutdown":
 			void (sessionHost?.dispose() ?? Promise.resolve()).finally(() => process.exit(0));

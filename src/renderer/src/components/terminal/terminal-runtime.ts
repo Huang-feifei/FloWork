@@ -1,4 +1,5 @@
 /** Live xterm/PTY state; this module never reads or writes layout storage. */
+import type { TerminalShell } from "@shared/terminal-shell";
 import { FitAddon } from "@xterm/addon-fit";
 import { type ITheme, Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
@@ -33,6 +34,7 @@ export interface TerminalEntry {
 	fit: FitAddon;
 	container: HTMLDivElement;
 	status: TerminalStatus;
+	shellChoice?: TerminalShell;
 	shell: string | null;
 	exitCode: number | null;
 	error: string | null;
@@ -73,10 +75,13 @@ function byTerminalId(terminalId: string): TerminalEntry | undefined {
 	return undefined;
 }
 
-export function startTerminalEntry(paneId: string, cwd: string, hostId?: string, isolated = true): void {
+export function startTerminalEntry(paneId: string, cwd: string, hostId?: string, isolated = true, shell?: TerminalShell): void {
+	const shellChoice = hostId ? undefined : shell;
 	const existing = entries.get(paneId);
 	if (existing) {
 		if (existing.status === "error" || existing.status === "exited") {
+			if (existing.shellChoice !== shellChoice) existing.shell = null;
+			existing.shellChoice = shellChoice;
 			existing.term.reset();
 			void openEntry(existing);
 		} else if (existing.status === "running" && existing.container.isConnected) existing.term.focus();
@@ -94,7 +99,7 @@ export function startTerminalEntry(paneId: string, cwd: string, hostId?: string,
 	// Ctrl+` 交给应用的全局面板快捷键，其余输入留给终端。
 	term.attachCustomKeyEventHandler((event) => !(event.type === "keydown" && (event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key === "`"));
 	const entry: TerminalEntry = {
-		cwd, hostId, isolated, term, fit, container, status: "idle", terminalId: null, shell: null,
+		cwd, hostId, isolated, shellChoice, term, fit, container, status: "idle", terminalId: null, shell: null,
 		exitCode: null, error: null, hostKeyWarned: false, hasSelection: false, opened: false, disposed: false, focusOnMount: true,
 	};
 	term.onData((data) => {
@@ -190,7 +195,7 @@ async function openEntry(entry: TerminalEntry): Promise<void> {
 	pendingOpens += 1;
 	notify();
 	try {
-		const result = await api.terminal.open(entry.cwd, cols, rows, entry.hostId, entry.isolated);
+		const result = await api.terminal.open(entry.cwd, cols, rows, entry.hostId, entry.isolated, entry.shellChoice);
 		const early = earlyPushes.get(result.terminalId);
 		earlyPushes.delete(result.terminalId);
 		if (entry.disposed) {

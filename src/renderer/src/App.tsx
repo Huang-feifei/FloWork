@@ -15,6 +15,7 @@ import { HostKeyDialog } from "./components/sidebar/HostKeyDialog";
 import { StatusBar } from "./components/StatusBar";
 import { TerminalView } from "./components/terminal/TerminalView";
 import { TitleBar } from "./components/TitleBar";
+import { StartupIntro } from "./components/StartupIntro";
 import { WelcomeView } from "./components/welcome/WelcomeView";
 import { RightPanel } from "./components/panels/RightPanel";
 import { WorkbenchEmpty } from "./components/PageHeading";
@@ -102,6 +103,7 @@ export function App() {
 			<div className="fw-wallpaper absolute inset-0" />
 
 			<div className="fw-shell fw-workbench relative flex h-full flex-col">
+				<StartupIntro />
 				<TitleBar />
 
 				<div ref={frame} className="fw-workspace-frame relative flex min-h-0 flex-1" data-module={view}>

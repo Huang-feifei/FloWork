@@ -45,6 +45,8 @@ import { getProjectTrust, isProjectTrusted, setProjectTrust } from "./trust";
 import { createSubagentExtension } from "./subagent";
 import { SubagentControls } from "./subagent/control";
 import { createProjectMemoryExtension } from "./project-memory";
+import { createProjectServiceExtension, type ProjectServiceBridge } from "./project-service";
+import { START_PROJECT_SERVICE } from "./project-service-command";
 import { validateSession } from "./session-files";
 import { allowedInPlan, createPlanningExtension, DECISION_TOOLS, restoredWorkMode, WORK_MODE_ENTRY } from "./planning";
 
@@ -128,6 +130,7 @@ export class SessionHost {
 	constructor(
 		private readonly emit: (event: SessionEvent) => void,
 		approvalMode: ApprovalMode = DEFAULT_APPROVAL_MODE,
+		private readonly projectService?: ProjectServiceBridge,
 	) {
 		this.approvalMode = approvalMode;
 		this.extUI = new ExtensionUI(emit);
@@ -182,6 +185,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
+			if (this.projectService) extensionFactories.push(createProjectServiceExtension(this.projectService, () => this.workMode));
 			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension(), createDesignSkillExtension());
 			if (subagentSettings.enabled) {
 				extensionFactories.push(createSubagentExtension({ getModelRuntime: () => this.session.modelRuntime, controls: this.subagentControls }, subagentSettings));
@@ -335,6 +339,10 @@ ${err.extensionPath}` });
 		if (this.workMode === "plan" && !allowedInPlan(request.toolName)) {
 			return Promise.resolve("计划模式禁止此工具。只能只读探索、ask_user 提问和 submit_plan 提交计划；须用户确认计划后才能修改或运行命令。");
 		}
+		// 主进程对项目服务逐次审批，不走本地自动/常驻审批设置。
+		if (request.toolName === START_PROJECT_SERVICE) {
+			return Promise.resolve(this.projectService && !this.ops ? null : "仅支持已启用项目服务的本地父会话");
+		}
 		// 决策工具本身会等待用户应答，无需再套一层工具执行审批。
 		if (DECISION_TOOLS.has(request.toolName) || request.toolName === "propose_project_memory") return Promise.resolve(null);
 		const risk = this.assess(request);
@@ -378,6 +386,7 @@ ${err.extensionPath}` });
 
 	/** 切换会话时清空“本会话始终允许”的工具 */
 	private resetApprovals(): void {
+		this.projectService?.cancelAll();
 		this.subagentControls.cancelAll();
 		this.denyAllPending("会话已切换");
 		this.allowedTools.clear();
@@ -402,6 +411,7 @@ ${err.extensionPath}` });
 				if (typeof command.runId !== "string" || (command.taskId !== undefined && typeof command.taskId !== "string")) throw new Error("无效的子代理停止请求");
 				return { accepted: this.subagentControls.stop(command.runId, command.taskId) };
 			case "abort":
+				this.projectService?.cancelAll();
 				this.subagentControls.cancelAll();
 				this.denyAllPending("用户中断了运行");
 				this.extUI.cancelAll();
@@ -614,6 +624,7 @@ ${err.extensionPath}` });
 	}
 
 	async dispose(): Promise<void> {
+		this.projectService?.cancelAll();
 		this.subagentControls.cancelAll();
 		this.denyAllPending("会话已关闭");
 		this.extUI.cancelAll();

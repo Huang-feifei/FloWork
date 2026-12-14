@@ -1,0 +1,40 @@
+/* 纯装饰层，不占布局、不抢焦点。工作台从第一帧起正常挂载。 */
+.fw-startup-intro {
+	position: absolute;
+	inset: 0;
+	z-index: 80;
+	display: grid;
+	place-items: center;
+	pointer-events: none;
+	user-select: none;
+	color: var(--color-fg);
+	background: var(--color-window);
+	animation: fw-launch-dissolve 620ms ease-in-out both;
+}
+.fw-startup-signature {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	font-size: 32px;
+	font-weight: 650;
+	letter-spacing: -.045em;
+	animation: fw-launch-signature 240ms ease-out both;
+}
+.fw-startup-signature .fw-startup-mark {
+	width: 46px;
+	height: 46px;
+	border-radius: 13px;
+	font-size: 36px;
+}
+@keyframes fw-launch-signature {
+	from { opacity: .35; transform: translateY(5px); }
+	to { opacity: 1; transform: translateY(0); }
+}
+@keyframes fw-launch-dissolve {
+	0%, 36% { opacity: 1; }
+	100% { opacity: 0; visibility: hidden; }
+}
+html[data-motion="reduced"] .fw-startup-intro { display: none; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+	.fw-startup-intro { display: none; animation: none; }
+}
