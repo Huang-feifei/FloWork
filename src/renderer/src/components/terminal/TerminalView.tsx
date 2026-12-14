@@ -751,7 +751,7 @@ export function TerminalView() {
 		if (!isRunning) return;
 		const onKey = (e: KeyboardEvent) => {
 			const target = e.target instanceof Element ? e.target : null;
-			if (e.key === "Escape" && !e.defaultPrevented && !(target instanceof HTMLTextAreaElement) && !target?.closest(".cm-editor, input, [data-browser-panel]")) void abort();
+			if (e.key === "Escape" && !e.defaultPrevented && !useApp.getState().sidebarDrawerOpen && !(target instanceof HTMLTextAreaElement) && !target?.closest(".cm-editor, input, [data-browser-panel]")) void abort();
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);

@@ -289,9 +289,10 @@ const verifyComposerLayout = `(async () => {
 		await tick();
 		const row = toolbar.getBoundingClientRect();
 		const controls = [...toolbar.querySelectorAll('button')].map(button => button.getBoundingClientRect());
-		if (controls.some(box => box.left < row.left - 1 || box.right > row.right + 1 || Math.abs(box.top - controls[0].top) > 1)) {
-			throw new Error('输入工具栏在 ' + width + ' px 下发生换行或溢出');
-		}
+		if (controls.some(box => box.left < row.left - 1 || box.right > row.right + 1)) throw new Error('输入工具栏在 ' + width + ' px 下溢出');
+		const options = toolbar.querySelector('.fw-composer-options').getBoundingClientRect();
+		const actions = toolbar.querySelector('.fw-composer-actions').getBoundingClientRect();
+		if (width <= 440 ? actions.top < options.bottom : Math.abs(actions.top - options.top) > 1) throw new Error('输入工具栏在 ' + width + ' px 下没有正确分行');
 	}
 	const approval = toolbar.querySelector('button[aria-label^="审批"]');
 	approval.click();
@@ -476,6 +477,15 @@ const verifyIdeLayout = (theme) => `(async () => {
 		if (main.scrollWidth > main.clientWidth + 1 || composer.scrollWidth > composer.clientWidth + 1) throw new Error(width + 'px 工作台或输入框溢出');
 		if ([...document.querySelectorAll('.fw-session-starter')].some(node => node.scrollWidth > node.clientWidth + 1)) throw new Error('窄会话区建议卡片溢出');
 	}
+	const sideToggle = document.getElementById('fw-project-sidebar-toggle');
+	const dockPreference = localStorage.getItem('flowork.sidebarOpen');
+	const widthBefore = conversation.clientWidth;
+	if (document.querySelector('#fw-project-sidebar')) throw new Error('窄屏项目栏未默认收起');
+	sideToggle.click(); await pause();
+	const closeDrawer = document.querySelector('.fw-project-drawer [aria-label="关闭项目栏"]');
+	if (!closeDrawer || document.activeElement !== closeDrawer || conversation.clientWidth !== widthBefore) throw new Error('抽屉挤占正文或未接收焦点');
+	closeDrawer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await pause();
+	if (document.querySelector('.fw-project-drawer') || document.activeElement !== sideToggle || localStorage.getItem('flowork.sidebarOpen') !== dockPreference) throw new Error('关闭抽屉后焦点或宽屏偏好不正确');
 	app.style.height = '520px';
 	await pause();
 	const dock = document.querySelector('.fw-composer-dock').getBoundingClientRect();

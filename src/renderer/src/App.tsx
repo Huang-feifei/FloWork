@@ -1,5 +1,6 @@
-import { lazy, Suspense, useEffect, useState } from "react";
-import { useApp } from "./store";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { projectSidebarVisible, useApp } from "./store";
+import { useBrowserOcclusion } from "./lib/browser";
 import { Notices } from "./components/Notices";
 import { AuthDialog } from "./components/settings/AuthDialog";
 import { Button } from "./components/ui";
@@ -62,12 +63,30 @@ function EmptyState() {
 export function App() {
 	const view = useApp((s) => s.view);
 	const activeProjectId = useApp((s) => s.activeProjectId);
-	const sidebarOpen = useApp((s) => s.sidebarOpen);
+	const sidebarOpen = useApp(projectSidebarVisible);
+	const sidebarCompact = useApp((s) => s.sidebarCompact);
 	const rightPanel = useApp((s) => s.rightPanel);
 	const terminalPanelOpen = useApp((s) => s.terminalPanel);
 	const [databaseOpened, setDatabaseOpened] = useState(view === "database");
 	const [studioOpened, setStudioOpened] = useState(view === "imagegen");
 	const hasWorkspaceSidebar = view === "chat";
+	const hasInspector = rightPanel !== null;
+	const frame = useRef<HTMLDivElement>(null);
+	const drawer = hasWorkspaceSidebar && sidebarCompact && sidebarOpen;
+	useBrowserOcclusion(drawer);
+	useLayoutEffect(() => {
+		// 检视器打开时提前切换；断点不依赖抽屉自身的宽度，避免开合触发反复切换。
+		const element = frame.current;
+		if (!element) return;
+		const sync = () => {
+			const compact = hasWorkspaceSidebar && element.clientWidth <= (hasInspector ? 1320 : 1080);
+			if (useApp.getState().sidebarCompact !== compact) useApp.setState({ sidebarCompact: compact, sidebarDrawerOpen: false });
+		};
+		sync();
+		const observer = new ResizeObserver(sync);
+		observer.observe(element);
+		return () => observer.disconnect();
+	}, [hasInspector, hasWorkspaceSidebar]);
 	useEffect(() => {
 		if (view === "database") setDatabaseOpened(true);
 		if (view === "imagegen") setStudioOpened(true);
@@ -85,10 +104,11 @@ export function App() {
 			<div className="fw-shell fw-workbench relative flex h-full flex-col">
 				<TitleBar />
 
-				<div className="fw-workspace-frame flex min-h-0 flex-1" data-module={view}>
+				<div ref={frame} className="fw-workspace-frame relative flex min-h-0 flex-1" data-module={view}>
 					<ActivityBar />
-					{sidebarOpen && hasWorkspaceSidebar && <Sidebar />}
-					<div className="fw-workspace-body flex min-w-0 flex-1 flex-col">
+					{drawer && <div aria-hidden="true" className="fw-project-scrim" onClick={() => useApp.setState({ sidebarDrawerOpen: false })} />}
+					{sidebarOpen && hasWorkspaceSidebar && (drawer ? <div className="fw-project-drawer"><Sidebar floating /></div> : <Sidebar />)}
+					<div inert={drawer} className="fw-workspace-body flex min-w-0 flex-1 flex-col">
 						<main className="relative flex min-h-0 flex-1 flex-col" data-view={view}>
 							{(databaseOpened || view === "database") && (
 								<div className={view === "database" ? "flex min-h-0 flex-1 flex-col" : "hidden"}>

@@ -849,11 +849,14 @@ html[data-sidebar-icons="lg"] {
 .fw-composer-tools .fw-model-trigger { border-radius: 6px; }
 .fw-composer-tools .fw-model-trigger-level { border-radius: 0; background: none; border-inline-start: 1px solid var(--color-border-strong); padding: 0 0 0 7px; }
 @container composer-tools (max-width: 465px) {
+	/* 选项与模型操作各占一行，先保留文字；不按窗口宽度判断。 */
+	.fw-composer-options, .fw-composer-actions { grid-column: 1 / -1; }
 	.fw-composer-options { gap: 2px; }
+	.fw-composer-actions .fw-composer-action { flex-shrink: 0; margin-inline-start: auto; }
+}
+@container composer-tools (max-width: 245px) {
 	.fw-composer-options .fw-picker-trigger { width: 32px; justify-content: center; padding-inline: 0; }
 	.fw-composer-options :is(.fw-picker-label, .fw-picker-chevron) { display: none; }
-}
-@container composer-tools (max-width: 335px) {
 	.fw-composer-actions { gap: 4px; }
 	.fw-composer-action { width: 34px; }
 	.fw-composer-tools .fw-model-trigger-level { display: none; }

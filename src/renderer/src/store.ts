@@ -153,6 +153,9 @@ interface AppState extends SessionSlice {
 	foldProcess: boolean;
 	/** 左侧项目栏是否展开（Ctrl+B） */
 	sidebarOpen: boolean;
+	/** 窄布局临时抽屉不读写宽屏停靠偏好。 */
+	sidebarCompact: boolean;
+	sidebarDrawerOpen: boolean;
 	/** Ctrl+K 命令面板 */
 	palette: { open: boolean; query: string; mode: PaletteMode };
 	/** 底部面板（终端 / 输出 / pi 日志）是否展开 */
@@ -288,6 +291,10 @@ function storedRecentRemoteHosts(): Record<string, number> {
 function storedPanel(key = PANEL_KEY): RightPanel | null {
 	const v = localStorage.getItem(key);
 	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" || v === "memory" || v === "design" ? v : null;
+}
+
+export function projectSidebarVisible(s: Pick<AppState, "sidebarCompact" | "sidebarOpen" | "sidebarDrawerOpen">): boolean {
+	return s.sidebarCompact ? s.sidebarDrawerOpen : s.sidebarOpen;
 }
 
 export function canToggleRightPanel(s: Pick<AppState, "view" | "activeProjectId" | "rightPanel" | "lastRightPanel">): boolean {
@@ -705,6 +712,8 @@ export const useApp = create<AppState>()((set, get) => {
 		railVisible: storedRail(),
 		foldProcess: storedFoldProcess(),
 		sidebarOpen: localStorage.getItem(SIDEBAR_KEY) !== "0",
+		sidebarCompact: false,
+		sidebarDrawerOpen: false,
 		palette: { open: false, query: "", mode: "all" },
 		terminalPanel: false,
 		panelTab: "terminal",
@@ -990,7 +999,7 @@ export const useApp = create<AppState>()((set, get) => {
 					unread: { ...st.unread, [pid]: false },
 				};
 			});
-			set({ view: "chat" });
+			set({ view: "chat", sidebarDrawerOpen: false });
 			const pending = pendingDrafts.get(handleId);
 			pendingDrafts.delete(handleId);
 			if (pending) deliverDraft(handleId, pending.sessionId, pending.draft);
@@ -1365,6 +1374,10 @@ export const useApp = create<AppState>()((set, get) => {
 		},
 
 		toggleSidebar() {
+			if (get().sidebarCompact) {
+				set({ sidebarDrawerOpen: !get().sidebarDrawerOpen });
+				return;
+			}
 			const next = !get().sidebarOpen;
 			localStorage.setItem(SIDEBAR_KEY, next ? "1" : "0");
 			set({ sidebarOpen: next });

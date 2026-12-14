@@ -6,7 +6,7 @@
  */
 import { useEffect, useState } from "react";
 import { isMac } from "../lib/desktop";
-import { canToggleRightPanel, useApp } from "../store";
+import { canToggleRightPanel, projectSidebarVisible, useApp } from "../store";
 import { requestAppUpdateCheck } from "./AppUpdateNotice";
 import { Icon, type IconName } from "./Icon";
 import { Menu, type MenuItem } from "./sidebar/Menu";
@@ -44,6 +44,7 @@ function LayoutToggle({ icon, label, on, controls, onClick }: { icon: IconName; 
 			aria-label={label}
 			aria-pressed={controls ? undefined : on}
 			aria-expanded={controls ? !!on : undefined}
+			id={controls ? `${controls}-toggle` : undefined}
 			aria-controls={controls && on ? controls : undefined}
 			onClick={onClick}
 			className="app-no-drag fw-title-toggle"
@@ -54,7 +55,7 @@ function LayoutToggle({ icon, label, on, controls, onClick }: { icon: IconName; 
 }
 
 export function TitleBar() {
-	const sidebarOpen = useApp((s) => s.sidebarOpen);
+	const sidebarOpen = useApp(projectSidebarVisible);
 	const rightPanel = useApp((s) => s.rightPanel);
 	const canToggleTools = useApp(canToggleRightPanel);
 	const railVisible = useApp((s) => s.railVisible);
@@ -218,7 +219,7 @@ export function TitleBar() {
 
 			<div className="fw-title-tools" role="group" aria-label="窗口工具">
 				{view !== "welcome" && <LayoutToggle icon="square-terminal" label={`${terminalLabel}（Ctrl+\`）`} on={terminalPanel} controls={inRemote ? "fw-remote-terminal" : "fw-terminal-panel"} onClick={useApp.getState().toggleTerminalSurface} />}
-				{hasProjectSidebar && <LayoutToggle icon="panel-left" label={`切换项目栏（${isMac ? "⌘B" : "Ctrl+B"}）`} on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />}
+				{hasProjectSidebar && <LayoutToggle icon="panel-left" label={`切换项目栏（${isMac ? "⌘B" : "Ctrl+B"}）`} controls="fw-project-sidebar" on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />}
 			</div>
 
 			{/* Windows / Linux：系统风格的窗口按钮，贴右上角；macOS 用系统自带的红绿灯 */}
