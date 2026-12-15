@@ -50,6 +50,11 @@ export function createdDesignFromDetails(value: unknown): CreatedDesign | null {
 		&& typeof frameId === "string" && frameId.length > 0 && frameId.length <= 128 ? { name, frameId } : null;
 }
 
+export interface DesignSystemPreview {
+	colors: Record<string, string>;
+	radius: Record<string, string>;
+}
+
 export interface DesignTemplateSummary {
 	id: string;
 	name: string;
@@ -60,6 +65,15 @@ export interface DesignTemplateSummary {
 	source: string;
 	author: string;
 	license: string;
+	coverDataUrl: string | null;
+	demoHtml: string | null;
+	preview: DesignSystemPreview;
+}
+
+export interface DesignSystemState {
+	templateId: string | null;
+	backupAvailable: boolean;
+	frameCount: number;
 }
 
 /** 设计文档操作；预览由独立的桌面视图托管。 */
@@ -71,6 +85,9 @@ export interface DesignMethods {
 	"design.thumbnail": { params: { projectId: string; name: string; snapshot: string }; result: { dataUrl: string } };
 	"design.templates": { params: undefined; result: DesignTemplateSummary[] };
 	"design.create": { params: { projectId: string; name: string; templateId?: string }; result: CreatedDesign };
+	"design.system": { params: { projectId: string; name: string }; result: DesignSystemState };
+	"design.applyTemplate": { params: { projectId: string; name: string; templateId: string }; result: { mode: "direct" | "restyle"; frameCount: number; prompt?: string } & DesignSystemState };
+	"design.restoreBackup": { params: { projectId: string; name: string }; result: DesignSystemState };
 	"design.target": { params: DesignTarget; result: { file: string; title: string } };
 }
 

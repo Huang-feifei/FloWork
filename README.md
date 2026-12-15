@@ -41,7 +41,9 @@ npm run dev           # 启动 Electron 桌面应用，支持开发热更新
 
 ## 设计画布
 
-**从风格模板开始**：打开本地项目，进入 **设计 → 从模板新建**。按名称、描述或分类搜索，或筛选浅色 / 深色；选中后输入新设计名称并确认。FloWork 离线内置 [Open Vetta 模板目录](https://github.com/openvetta/vetta-design-templates/tree/1694b21961ad61279a91da448a07d092f509b72c) 的 62 套风格，使用本地配色预览，不运行上游演示页面。新 `.vetd` 包含可编辑的风格起始页、`DESIGN.md`、`theme.css` 和附带来源与许可的 `TEMPLATE-LICENSE.txt`。这是风格起点，不是完整业务页面；不会覆盖同名设计或自动发送消息。
+**从风格模板开始**：打开本地项目，进入 **设计 → 从模板新建**。按名称、描述、分类、浅色/深色筛选；卡片展示封面，悬停或选中后可查看隔离沙箱中的静态 demo 页面预览（禁用脚本和外链加载）。FloWork 离线内置 [Open Vetta 模板目录](https://github.com/openvetta/vetta-design-templates/tree/1694b21961ad61279a91da448a07d092f509b72c) 的 62 套风格（Meadow Buddies 因上游参考授权不明只保留书面规范和 tokens，不附带 demo/封面）。新 `.vetd` 包含可编辑的风格起始页、带体系 frontmatter 的 `DESIGN.md`、`theme.css` 和附带来源与许可的 `TEMPLATE-LICENSE.txt`；同名设计不会被覆盖，也不会自动发送消息。
+
+**应用到已有设计**：在已打开的设计上点 **设计体系**，选择风格并确认。应用前自动备份 `theme.css`、`DESIGN.md`、`frames/` 和 `components/`（备份位于 `.snapshots/design-system-backup/`）。有画框时写入规范与备份，并把按规范重设的提示加入会话输入框，由你检查后发送；无画框时直接写入主题。可在设计体系对话框中一键还原应用前备份，删除设计不会影响其他项目文件。
 
 **从对话直接做设计**：打开本地项目的会话，在输入框打 `/`（也可输入 `/设计` 搜索），选择内置技能 `flowork-ui-design`。无需安装。比如发送：
 

@@ -151,8 +151,21 @@ function sanitizeTheme(css, id) {
 	const themeCss = [...blocks].filter(([, props]) => props.size).map(([selector, props]) => (
 		`${selector} {\n${[...props].map(([name, value]) => `\t${name}: ${value};`).join("\n")}\n}`
 	)).join("\n\n") + "\n";
+	const token = (name, fallback = "") => tokens.get(name)?.trim() || fallback;
+	const preview = {
+		colors: {
+			background: palette[0], foreground: palette[1], highlight: palette[2],
+			primary: token("--color-primary"), primaryForeground: token("--color-primary-foreground", "#ffffff"),
+			accent: token("--color-accent"), raised: token("--color-surface-raised"), muted: token("--color-muted"),
+			border: token("--color-border"), danger: token("--color-danger"),
+		},
+		radius: {
+			sm: token("--radius-sm", "4px"), md: token("--radius-md", "6px"),
+			lg: token("--radius-lg", "8px"), xl: token("--radius-xl", "12px"),
+		},
+	};
 	if (removed.length) console.log(`${id}: 移除非离线 token ${removed.join(", ")}`);
-	return { palette, themeCss };
+	return { palette, themeCss, preview };
 }
 
 function designSpec(md, id) {
@@ -173,7 +186,7 @@ function designSpec(md, id) {
 	if (!md.startsWith("# ") || /^\s*(?:`{3,}|~{3,})/m.test(md) || /<\/?[a-z!]|!\[|\]\(\s*(?:javascript|data):/i.test(prose)) {
 		throw new Error(`${id}: DESIGN.md 含需人工审查的 HTML、图片或代码块`);
 	}
-	return md.replace(/^(# [^\n]+)\n+/, "$1\n\n> FloWork offline edition: design guidance and tokens only. References to demos describe upstream examples. Demos, images, font files, and integrations are not included.\n\n").trimEnd() + "\n";
+	return md.replace(/^(# [^\n]+)\n+/, "$1\n\n> FloWork offline edition: design guidance, tokens, static demo page and cover from the same repository are included for offline preview. Scripts, external fonts, integrations, and other assets are not included.\n\n").trimEnd() + "\n";
 }
 
 function inlineResource(template, role, path) {
@@ -185,10 +198,37 @@ function inlineResource(template, role, path) {
 	return resource.content;
 }
 
+function sanitizeDemo(html, id) {
+	if (!html.trim() || /<script\b/i.test(html)) throw new Error(`${id}: demo.html 缺失或含脚本，需要人工审查`);
+	const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:">`;
+	return /<head(\s[^>]*)?>/i.test(html) ? html.replace(/<head(\s[^>]*)?>/i, (head) => `${head}\n${csp}`) : `${csp}\n${html}`;
+}
+
+async function loadCover(template) {
+	const cover = template.resources?.find((item) => item.role === "cover" && item.encoding === "binary");
+	if (!cover || typeof cover.url !== "string" || !cover.url.endsWith(".webp")) throw new Error(`${template.slug}: 缺少 WebP 封面资源`);
+	const path = cover.url.replace(/^\/+/, "");
+	const urls = [
+		`https://cdn.jsdelivr.net/gh/${repo}@${revision}/${path}`,
+		`https://raw.githubusercontent.com/${repo}/${revision}/${path}`,
+	];
+	const errors = [];
+	for (const url of urls) for (let attempt = 0; attempt < 2; attempt++) {
+		try {
+			const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+			if (!response.ok) { await response.body?.cancel(); throw new Error(`HTTP ${response.status}`); }
+			const bytes = Buffer.from(await response.arrayBuffer());
+			if (!bytes.length || bytes.length > 2 * 1024 * 1024) throw new Error("封面大小无效");
+			return `data:image/webp;base64,${bytes.toString("base64")}`;
+		} catch (error) { errors.push(`${url}: ${error.message}`); }
+	}
+	throw new Error(`${template.slug}: 封面下载失败：\n${errors.join("\n")}`);
+}
+
 function attribution(t) {
 	const o = t.origin;
 	if (t.license === "CC-BY-4.0" && styleKitEntries.has(t.slug) && o?.upstream === styleKit && o.sourceUrl?.startsWith(`${styleKit}/`)) {
-		return { author: "Vetta / AnxForever (StyleKit)", notice: `${o.note}\nOriginal StyleKit guide by AnxForever: ${o.sourceUrl}\nVetta adaptation: CC BY 4.0 (${ccBy}); the StyleKit repository also carries its MIT notice. FloWork retains the design text and extracts offline-only tokens; previews and other assets are omitted.` };
+		return { author: "Vetta / AnxForever (StyleKit)", notice: `${o.note}\nOriginal StyleKit guide by AnxForever: ${o.sourceUrl}\nVetta adaptation: CC BY 4.0 (${ccBy}); the StyleKit repository also carries its MIT notice. FloWork retains the design text, offline-only tokens, the Vetta demo page and cover under CC BY 4.0; other third-party assets are not included.` };
 	}
 	if (t.license !== "MIT" || !o?.note) return null;
 	if (o.upstream === awesome) {
@@ -227,11 +267,14 @@ for (const t of catalog.templates) {
 		throw new Error(`风格条目无效或重复：${id}`);
 	}
 	seen.add(id);
-	const { palette, themeCss } = sanitizeTheme(inlineResource(t, "theme", "theme.css"), id);
+	const { palette, themeCss, preview } = sanitizeTheme(inlineResource(t, "theme", "theme.css"), id);
 	templates.push({
 		id, name: t.name, description: t.blurb, category: t.category, vibe: t.vibe, palette,
 		source: `${repository}/tree/${revision}/templates/${id}`, author: credit.author, license: t.license,
 		designMd: designSpec(inlineResource(t, "spec", "DESIGN.md"), id), themeCss, notice: credit.notice,
+		// meadow-buddies has an unverified upstream reference; retain only its written spec/tokens.
+		demoHtml: id === "meadow-buddies" ? null : sanitizeDemo(inlineResource(t, "demo", "demo.html"), id),
+		coverDataUrl: id === "meadow-buddies" ? null : await loadCover(t), preview,
 	});
 }
 if (!templates.length) throw new Error("未找到合规的离线设计风格");

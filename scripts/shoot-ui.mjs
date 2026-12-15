@@ -22,6 +22,7 @@ import { conversationLayoutRegression } from "./conversation-layout-fixtures.mjs
 import { sidebarHistoryRegression } from "./sidebar-history-fixtures.mjs";
 import { usageRegression } from "./usage-fixtures.mjs";
 import { draftReplayRegression } from "./draft-replay-fixtures.mjs";
+import { designSystemRegression, seedDesignSystem } from "./design-system-fixtures.mjs";
 import { designTemplateSteps, focusDesignSample, openDesignCanvas, seedDesignCanvas, seedDesignTemplateRegression, verifyDesignCanvas } from "./design-canvas-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
@@ -558,6 +559,7 @@ const scenes = {
 	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
 	design: [openDesignCanvas, { js: verifyDesignCanvas, wait: 150 }],
 	"design-templates": designTemplateSteps,
+	"design-system": [{ js: designSystemRegression, wait: 160 }],
 	...(existsSync(join(root, "flowork-desktop.vetd/design.json")) ? { "design-sample": [openDesignCanvas, { js: focusDesignSample, wait: 600 }] } : {}),
 	imagegen: [setView("imagegen")],
 	"imagegen-regression": [`document.documentElement.dataset.theme = "light"`, { js: imageStudioRegression, wait: 120 }],
@@ -577,6 +579,7 @@ for (const [name, steps] of selectedScenes) {
 	const isRemoteScene = name === "remote" || name === "remote-dark";
 	const isProjectProcessesScene = name === "project-processes";
 	const isDesignTemplatesScene = name === "design-templates";
+	const isDesignSystemScene = name === "design-system";
 	try {
 		for (const dir of ["home", "data", "agent"]) mkdirSync(join(temp, dir), { recursive: true });
 		const verifyTemplateFiles = isDesignTemplatesScene ? seedDesignTemplateRegression(temp) : undefined;
@@ -584,6 +587,7 @@ for (const [name, steps] of selectedScenes) {
 		if (isRemoteScene) {
 			writeFileSync(join(temp, "data", "hosts.json"), JSON.stringify({ version: 1, hosts: remoteHosts }));
 		}
+		if (isDesignSystemScene) seedDesignSystem(temp);
 		if (name === "design" || name === "design-sample") seedDesignCanvas(temp, name === "design-sample" ? root : undefined);
 		if (name.startsWith("imagegen-regression")) seedImageStudioCache(join(temp, "agent"), true);
 		if (name === "gallery-populated" || name === "gallery-regression") seedImageStudioCache(join(temp, "agent"));
@@ -603,17 +607,17 @@ for (const [name, steps] of selectedScenes) {
 			FLOWORK_PI_AGENT_DIR: join(temp, "agent"),
 			PI_CODING_AGENT_DIR: join(temp, "agent"),
 			PI_SKIP_VERSION_CHECK: "1",
-			...(isDesignTemplatesScene ? { PI_OFFLINE: "1" } : {}),
+			...(isDesignTemplatesScene || isDesignSystemScene ? { PI_OFFLINE: "1" } : {}),
 			SHOT_OUT: out,
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || isDesignSystemScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay", "design-system"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;
 		// The fixture needs only file: and IPC. Disable Chromium background requests and fail host resolution/proxying closed.
-		const offline = isProjectProcessesScene || isDesignTemplatesScene ? ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://flowork-ui-offline.invalid:9"] : [];
+		const offline = isProjectProcessesScene || isDesignTemplatesScene || isDesignSystemScene ? ["--disable-background-networking", "--host-resolver-rules=MAP * ~NOTFOUND", "--proxy-server=http://flowork-ui-offline.invalid:9"] : [];
 		const r = spawnSync(electronPath, [root, "--ui-screenshot", ...offline], { env, cwd, encoding: "utf8", timeout: 60_000 });
 		if (r.status !== 0) {
 			console.error(`✗ ${name}: ${r.error || r.stderr || r.stdout}`);

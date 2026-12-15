@@ -614,6 +614,218 @@ export async function createDesignDocument(root: unknown, input: unknown, templa
 	}
 }
 
+export interface DesignSystemTemplate {
+	id: string;
+	name: string;
+	/** 已带 system frontmatter 的完整 DESIGN.md */
+	designMd: string;
+	themeCss: string;
+}
+
+const SYSTEM_BACKUP_DIR = ".snapshots/design-system-backup";
+const SYSTEM_BACKUP_SCOPES = ["theme.css", "DESIGN.md", "frames", "components"] as const;
+const MAX_SYSTEM_BACKUP_FILES = 500;
+const MAX_SYSTEM_BACKUP_BYTES = 64 * 1024 * 1024;
+const MAX_DESIGN_MD_BYTES = 2 * 1024 * 1024;
+
+function designSystemBackupPath(dirReal: string): string {
+	return join(dirReal, ".snapshots", "design-system-backup");
+}
+
+function isMissingFile(error: unknown): boolean {
+	return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
+}
+
+async function readOptionalDesignFile(dirReal: string, relPath: string, maxBytes: number): Promise<Buffer | null> {
+	try {
+		await lstat(join(dirReal, ...relPath.split("/")));
+		return await readBoundedRegularFile(dirReal, relPath, maxBytes);
+	} catch (error) {
+		if (isMissingFile(error) || (error instanceof Error && error.message.startsWith("文件不存在"))) return null;
+		throw error;
+	}
+}
+
+export function designMdTemplateId(raw: string): string | null {
+	const match = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
+	if (!match) return null;
+	const system = /(?:^|\n)system:\s*([^\r\n]+)/.exec(match[1] ?? "");
+	const value = system?.[1]?.trim();
+	return value && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value) ? value : null;
+}
+
+async function readDesignMdTemplateId(dirReal: string): Promise<string | null> {
+	const raw = await readOptionalDesignFile(dirReal, "DESIGN.md", MAX_DESIGN_MD_BYTES);
+	return raw ? designMdTemplateId(raw.toString("utf8")) : null;
+}
+
+async function listSystemScopedFiles(baseDir: string): Promise<string[]> {
+	const files: string[] = [];
+	let bytes = 0;
+	const visit = async (relPath: string): Promise<void> => {
+		const abs = join(baseDir, ...relPath.split("/"));
+		let entry;
+		try {
+			entry = await lstat(abs);
+		} catch (error) {
+			if (isMissingFile(error)) return;
+			throw error;
+		}
+		if (entry.isSymbolicLink()) throw new Error(`设计目录内的文件不能是符号链接：${relPath}`);
+		if (entry.isDirectory()) {
+			for await (const child of await opendir(abs)) {
+				await visit(`${relPath}/${child.name}`);
+			}
+			return;
+		}
+		if (!entry.isFile()) throw new Error(`设计目录内包含不支持的文件：${relPath}`);
+		if (files.length >= MAX_SYSTEM_BACKUP_FILES) throw new Error("设计目录文件过多，无法应用设计体系");
+		if (entry.size > MAX_SYSTEM_BACKUP_BYTES || (bytes += entry.size) > MAX_SYSTEM_BACKUP_BYTES) {
+			throw new Error("设计源码体积过大，无法应用设计体系");
+		}
+		files.push(relPath);
+	};
+	for (const scope of SYSTEM_BACKUP_SCOPES) await visit(scope);
+	return files;
+}
+
+async function ensureSystemBackupDir(dirReal: string): Promise<string> {
+	const snapshots = join(dirReal, ".snapshots");
+	let entry;
+	try {
+		entry = await lstat(snapshots);
+	} catch (error) {
+		if (!isMissingFile(error)) throw error;
+	}
+	if (entry) {
+		if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error(".snapshots 必须是设计目录内的真实目录");
+		const real = await realpath(snapshots);
+		if (!isInside(dirReal, real) || !sameResolvedPath(real, snapshots)) throw new Error(".snapshots 不在设计目录内");
+	}
+	const backup = designSystemBackupPath(dirReal);
+	let backupEntry;
+	try {
+		backupEntry = await lstat(backup);
+	} catch (error) {
+		if (!isMissingFile(error)) throw error;
+	}
+	if (backupEntry) {
+		if (backupEntry.isSymbolicLink() || !backupEntry.isDirectory()) throw new Error("设计体系备份路径无效");
+		await rm(backup, { recursive: true, force: true });
+	}
+	await mkdir(snapshots, { recursive: true });
+	await mkdir(backup, { recursive: true });
+	const real = await realpath(backup);
+	if (!isInside(dirReal, real) || !sameResolvedPath(real, backup)) throw new Error("设计体系备份目录无效");
+	return backup;
+}
+
+async function backupDesignSystemFiles(dirReal: string): Promise<string[]> {
+	const files = await listSystemScopedFiles(dirReal);
+	const backup = await ensureSystemBackupDir(dirReal);
+	for (const relPath of files) {
+		const bytes = await readBoundedRegularFile(dirReal, relPath, MAX_SYSTEM_BACKUP_BYTES);
+		const target = join(backup, ...relPath.split("/"));
+		await mkdir(join(target, ".."), { recursive: true });
+		await writeFile(target, bytes);
+	}
+	return files;
+}
+
+async function hasSystemBackup(dirReal: string): Promise<boolean> {
+	const backup = designSystemBackupPath(dirReal);
+	try {
+		const entry = await lstat(backup);
+		if (entry.isSymbolicLink() || !entry.isDirectory()) return false;
+		const real = await realpath(backup);
+		if (!isInside(dirReal, real) || !sameResolvedPath(real, backup)) return false;
+		return (await listSystemScopedFiles(backup)).length > 0;
+	} catch {
+		return false;
+	}
+}
+
+function buildRestylePrompt(template: Pick<DesignSystemTemplate, "name" | "id">, frames: readonly DesignFrame[]): string {
+	const list = frames.map((frame) => `${frame.id}（${frame.title}）`).join("、");
+	return [
+		`请将当前设计稿整体重设为「${template.name}」设计体系（${template.id}）。设计规范已写入 DESIGN.md（先 Read 它），主题 token 在 theme.css，应用前的备份已保存。`,
+		"",
+		"要求：",
+		"1. 按 DESIGN.md 的规范重写 theme.css，保留基础 token 名称（primary / primary-foreground / surface / surface-foreground / muted / accent / danger），体系特有的 token 只增不减。",
+		`2. 按 DESIGN.md 全量重设以下 ${frames.length} 个画框（允许调整布局、间距、圆角、阴影、字重等视觉层，但保留每个页面的信息与功能结构）：${list}。`,
+		"3. 修改完成后通过设计画布的实时预览核对溢出、对齐与对比度问题。",
+		"",
+		"不要修改正在运行的产品源码；只改当前 .vetd 设计目录。",
+	].join("\n");
+}
+
+/** 读取当前设计应用过的体系、备份与画框数量。 */
+export async function getDesignSystemState(root: unknown, name: unknown): Promise<{ templateId: string | null; backupAvailable: boolean; frameCount: number }> {
+	const dirReal = await resolveDesignDir(root, name);
+	const doc = await readDesignDocument(root, name);
+	return { templateId: await readDesignMdTemplateId(dirReal), backupAvailable: await hasSystemBackup(dirReal), frameCount: doc.frames.length };
+}
+
+/**
+ * 把设计体系应用到已有设计：先完整备份 theme.css / DESIGN.md / frames / components，再写入 DESIGN.md。
+ * 无画框时直接写入 theme.css；已有画框时返回 restyle 指令，由用户在会话里交给 AI 按规范重设。
+ */
+export async function applyDesignSystem(root: unknown, name: unknown, template: DesignSystemTemplate): Promise<{ mode: "direct" | "restyle"; frameCount: number; prompt?: string; templateId: string; backupAvailable: boolean }> {
+	const dirReal = await resolveDesignDir(root, name);
+	const doc = await readDesignDocument(root, name);
+	const backedUp = await backupDesignSystemFiles(dirReal);
+	const backupAvailable = backedUp.length > 0;
+	const target = join(dirReal, "DESIGN.md");
+	const existing = await lstat(target).catch((error: unknown) => {
+		if (isMissingFile(error)) return null;
+		throw error;
+	});
+	if (existing && (existing.isSymbolicLink() || !existing.isFile())) throw new Error("DESIGN.md 不能是链接或目录");
+	await writeFile(target, template.designMd, "utf8");
+	if (doc.frames.length === 0) {
+		const themePath = join(dirReal, "theme.css");
+		const themeEntry = await lstat(themePath).catch((error: unknown) => {
+			if (isMissingFile(error)) return null;
+			throw error;
+		});
+		if (themeEntry && (themeEntry.isSymbolicLink() || !themeEntry.isFile())) throw new Error("theme.css 不能是链接或目录");
+		await writeFile(themePath, template.themeCss, "utf8");
+		return { mode: "direct", frameCount: 0, templateId: template.id, backupAvailable };
+	}
+	return { mode: "restyle", frameCount: doc.frames.length, prompt: buildRestylePrompt(template, doc.frames), templateId: template.id, backupAvailable };
+}
+
+/** 从应用前备份还原主题、规范和画框源码；备份本身保留。 */
+export async function restoreDesignSystemBackup(root: unknown, name: unknown): Promise<{ templateId: string | null; backupAvailable: boolean; frameCount: number }> {
+	const dirReal = await resolveDesignDir(root, name);
+	const backup = designSystemBackupPath(dirReal);
+	const backupEntry = await lstat(backup).catch((error: unknown) => {
+		if (isMissingFile(error)) return null;
+		throw error;
+	});
+	if (!backupEntry || backupEntry.isSymbolicLink() || !backupEntry.isDirectory()) throw new Error("没有可还原的设计体系备份");
+	const backupReal = await realpath(backup);
+	if (!isInside(dirReal, backupReal) || !sameResolvedPath(backupReal, backup)) throw new Error("设计体系备份路径无效");
+	const backupFiles = await listSystemScopedFiles(backupReal);
+	if (backupFiles.length === 0) throw new Error("没有可还原的设计体系备份");
+	const existing = await listSystemScopedFiles(dirReal);
+	for (const relPath of existing) await rm(join(dirReal, ...relPath.split("/")), { force: true });
+	for (const scope of ["frames", "components"]) {
+		const dir = join(dirReal, scope);
+		if (await lstat(dir).then((entry) => entry.isDirectory() && !entry.isSymbolicLink()).catch(() => false)) {
+			await rm(dir, { recursive: true, force: true });
+		}
+	}
+	for (const relPath of backupFiles) {
+		const bytes = await readBoundedRegularFile(backupReal, relPath, MAX_SYSTEM_BACKUP_BYTES);
+		const target = join(dirReal, ...relPath.split("/"));
+		await mkdir(join(target, ".."), { recursive: true });
+		await writeFile(target, bytes);
+	}
+	const doc = await readDesignDocument(root, name);
+	return { templateId: await readDesignMdTemplateId(dirReal), backupAvailable: await hasSystemBackup(dirReal), frameCount: doc.frames.length };
+}
+
 /** 读取一张有界快照图片并转成 data URL；只允许设计目录 `.snapshots` 内的普通文件。 */
 export async function readDesignThumbnail(root: unknown, name: unknown, snapshot: unknown): Promise<{ dataUrl: string }> {
 	const dirReal = await resolveDesignDir(root, name);

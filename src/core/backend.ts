@@ -20,7 +20,7 @@ import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
 import type { DatabaseBrowseParams, DatabaseInput, DatabaseQueryParams } from "@shared/database";
-import { createDesignDocument, designProjectRoot, listDesignDocuments, readDesignDocument, readDesignFrameTarget, readDesignThumbnail } from "./design-documents";
+import { applyDesignSystem, createDesignDocument, designProjectRoot, getDesignSystemState, listDesignDocuments, readDesignDocument, readDesignFrameTarget, readDesignThumbnail, restoreDesignSystemBackup } from "./design-documents";
 import { HostMonitorScheduler } from "./host-monitor-scheduler";
 import { REMOTE_MONITOR_HOST_LIMIT } from "@shared/remote-monitor";
 import { PortForwardManager } from "./port-forward";
@@ -352,6 +352,21 @@ export class Backend {
 				const root = await designProjectRoot(this.projects, params.projectId);
 				const template = params.templateId === undefined ? undefined : (await import("./design-templates")).resolveDesignTemplate(params.templateId);
 				return createDesignDocument(root, params.name, template);
+			}
+			case "design.system": {
+				const params = (rawParams ?? {}) as BackendMethods["design.system"]["params"];
+				return getDesignSystemState(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.applyTemplate": {
+				const params = (rawParams ?? {}) as BackendMethods["design.applyTemplate"]["params"];
+				const root = await designProjectRoot(this.projects, params.projectId);
+				const { designTemplateById, templateDesignMarkdown } = await import("./design-templates");
+				const item = designTemplateById(params.templateId);
+				return applyDesignSystem(root, params.name, { id: item.id, name: item.name, designMd: templateDesignMarkdown(item), themeCss: item.themeCss });
+			}
+			case "design.restoreBackup": {
+				const params = (rawParams ?? {}) as BackendMethods["design.restoreBackup"]["params"];
+				return restoreDesignSystemBackup(await designProjectRoot(this.projects, params.projectId), params.name);
 			}
 			case "design.target": {
 				const params = (rawParams ?? {}) as BackendMethods["design.target"]["params"];

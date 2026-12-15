@@ -352,7 +352,12 @@ try {
 			const templates = await backend.handle("design.templates", undefined);
 			assert.equal(templates.length, 62);
 			assert.equal(new Set(templates.map(t => t.id)).size, templates.length);
-			for (const t of templates) assert.ok(t.palette.length >= 3 && !('designMd' in t) && !('themeCss' in t));
+			for (const t of templates) {
+				assert.ok(t.palette.length >= 3 && !('designMd' in t) && !('themeCss' in t));
+				assert.ok(t.preview.colors.background && t.preview.radius.lg);
+				assert.ok(t.coverDataUrl === null || t.coverDataUrl.startsWith('data:image/webp;base64,'), `${t.id} 缺少封面`);
+				assert.ok(t.demoHtml === null || (t.demoHtml.includes('Content-Security-Policy') && !/<script\b/i.test(t.demoHtml)), `${t.id} 预览不安全`);
+			}
 			const create = (templateId, projectId = localId) => backend.handle("design.create", { projectId, name: "风格回归", templateId });
 			await assert.rejects(create("../bad"), /未知的设计模板/);
 			await assert.rejects(create(templates[0].id, sshId), /远程项目/);
@@ -362,10 +367,33 @@ try {
 			const { name, frameId } = await create(selected.id);
 			assert.ok(readFileSync(join(target, "TEMPLATE-LICENSE.txt"), "utf8").includes(selected.source));
 			assert.ok(readFileSync(join(target, "theme.css"), "utf8").includes("--color-surface:"));
-			assert.ok(readFileSync(join(target, "DESIGN.md"), "utf8").length > 100);
+			assert.ok(readFileSync(join(target, "DESIGN.md"), "utf8").includes(`system: ${selected.id}`));
 			assert.ok(readFileSync(join(target, "frames/home.tsx"), "utf8").includes(JSON.stringify(selected.name)));
 			assert.equal((await readDesignDocument(project, name)).frames[0].id, frameId);
 			await assert.rejects(create(templates[0].id), /已存在/);
+			const initialState = await backend.handle("design.system", { projectId: localId, name });
+			assert.deepEqual(initialState, { templateId: selected.id, backupAvailable: false, frameCount: 1 });
+			const originalTheme = readFileSync(join(target, "theme.css"), "utf8");
+			const originalDesign = readFileSync(join(target, "DESIGN.md"), "utf8");
+			const applied = await backend.handle("design.applyTemplate", { projectId: localId, name, templateId: templates[0].id });
+			assert.equal(applied.mode, "restyle");
+			assert.match(applied.prompt, /风格起始页/);
+			assert.equal(applied.templateId, templates[0].id);
+			assert.equal(applied.backupAvailable, true);
+			assert.ok(readFileSync(join(target, "theme.css"), "utf8") === originalTheme, "有画框的体系应用不应直接改写 theme.css");
+			assert.ok(readFileSync(join(target, "DESIGN.md"), "utf8").includes(`system: ${templates[0].id}`));
+			assert.ok(existsSync(join(target, ".snapshots/design-system-backup/theme.css")));
+			assert.ok(existsSync(join(target, ".snapshots/design-system-backup/frames/home.tsx")));
+			const restored = await backend.handle("design.restoreBackup", { projectId: localId, name });
+			assert.equal(restored.templateId, selected.id);
+			assert.ok(readFileSync(join(target, "theme.css"), "utf8") === originalTheme);
+			assert.ok(readFileSync(join(target, "DESIGN.md"), "utf8") === originalDesign);
+			const emptyName = "直接应用风格.vetd";
+			writeDesign(project, emptyName, manifest([]));
+			const direct = await backend.handle("design.applyTemplate", { projectId: localId, name: emptyName, templateId: templates[0].id });
+			assert.equal(direct.mode, "direct");
+			assert.deepEqual(JSON.parse(readFileSync(join(project, emptyName, "design.json"), "utf8")).frames, []);
+			assert.ok(readFileSync(join(project, emptyName, "theme.css"), "utf8").includes("@theme"));
 		});
 		await test("designProjectRoot 只接受登记过的本地项目", async () => {
 			const state = {

@@ -3,14 +3,36 @@ import catalog from "./design-template-data.json";
 
 // Only this lazy main-process module imports the pinned data. Renderer/worker never receive the whole catalog.
 export function listDesignTemplates(): DesignTemplateSummary[] {
-	return catalog.templates.map(({ id, name, description, category, vibe, palette, source, author, license }) => ({
+	return catalog.templates.map(({ id, name, description, category, vibe, palette, source, author, license, coverDataUrl, demoHtml, preview }) => ({
 		id, name, description, category, vibe: vibe === "dark" ? "dark" : "light", palette: [...palette], source, author, license,
+		coverDataUrl: coverDataUrl ?? null, demoHtml: demoHtml ?? null, preview: preview ?? { colors: {}, radius: {} },
 	}));
 }
 
-export function resolveDesignTemplate(id: unknown) {
+function frontmatter(item: (typeof catalog.templates)[number]) {
+	return [
+		"---",
+		`system: ${item.id}`,
+		`name: ${JSON.stringify(item.name)}`,
+		`source: ${JSON.stringify(item.source)}`,
+		`license: ${JSON.stringify(item.license)}`,
+		"---",
+		"",
+	].join("\n");
+}
+
+export function designTemplateById(id: unknown) {
 	const item = catalog.templates.find(template => template.id === id);
 	if (!item) throw new Error("未知的设计模板，请重新选择");
+	return item;
+}
+
+export function templateDesignMarkdown(item: (typeof catalog.templates)[number]) {
+	return `${frontmatter(item)}${item.designMd}`;
+}
+
+export function resolveDesignTemplate(id: unknown) {
+	const item = designTemplateById(id);
 	const attribution = `${item.name}\n${item.author} · ${item.license}\n${item.source}\nRevision: ${catalog.revision}\n\n${item.notice}\n\n${catalog.licenseText}`;
 	// Use local semantic utilities rather than executing upstream demos. Serialize labels as string literals, never JSX markup.
 	const frameSource = `export const frame = { width: 1440, height: 900, title: "风格起始页" };
@@ -28,5 +50,5 @@ export default function StyleStarter() {
 	</main>;
 }
 `;
-	return { frameSource, designMd: item.designMd, themeCss: item.themeCss, attribution };
+	return { frameSource, designMd: templateDesignMarkdown(item), themeCss: item.themeCss, attribution };
 }

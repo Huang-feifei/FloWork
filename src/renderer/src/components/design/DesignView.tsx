@@ -7,6 +7,7 @@ import { Icon } from "../Icon";
 import { PageHeading, WorkbenchEmpty } from "../PageHeading";
 import { askText } from "../PromptDialog";
 import { Badge, Button, Select } from "../ui";
+import { askConfirm } from "../ConfirmDialog";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignFramePreview } from "./DesignFramePreview";
 import { DesignTemplateGallery } from "./DesignTemplateGallery";
@@ -66,7 +67,8 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 	const selection = useDesignWorkspace(s => s.selected[projectId]);
 	const [revision, setRevision] = useState(0);
 	const ownedJob = useRef<Creation | null>(null);
-	const [gallery, setGallery] = useState<{ job: Creation; trigger: HTMLButtonElement } | null>(null);
+	const [gallery, setGallery] = useState<{ job: Creation; trigger: HTMLButtonElement; mode: "create" | "apply" } | null>(null);
+	const [systemState, setSystemState] = useState<{ templateId: string | null; backupAvailable: boolean; frameCount: number } | null>(null);
 	const creating = useCreation(s => s.jobs.has(projectId));
 	const filesVersion = useApp(s => s.filesVersion);
 	useEffect(() => {
@@ -129,9 +131,9 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 			if (ownsCreation(job)) useApp.getState().pushNotice("error", errorText(error));
 		} finally { endCreation(job); }
 	};
-	const openGallery = (trigger: HTMLButtonElement) => {
+	const openGallery = (trigger: HTMLButtonElement, mode: "create" | "apply") => {
 		const job = beginCreation();
-		if (job) setGallery({ job, trigger });
+		if (job) setGallery({ job, trigger, mode });
 	};
 	const closeGallery = (job: Creation) => {
 		if (ownedJob.current !== job || job.pending) return;
@@ -141,6 +143,78 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 
 	const names = load.status === "ready" ? load.value : [];
 	const selected = selection && names.includes(selection.name) ? selection.name : names[0];
+
+	useEffect(() => {
+		if (!selected) { setSystemState(null); return; }
+		let active = true;
+		void api.design.system(projectId, selected).then(
+			(state) => { if (active) setSystemState(state); },
+			() => { if (active) setSystemState(null); },
+		);
+		return () => { active = false; };
+	}, [projectId, selected, revision, filesVersion]);
+
+	const applyTemplate = async (job: Creation, templateId: string): Promise<boolean> => {
+		if (!selected || !ownsCreation(job) || job.pending) return false;
+		const current = systemState;
+		const message = `项目：${label}\n设计：${selected}\n\n将写入选中的 DESIGN.md，并先备份现有 theme.css、DESIGN.md、frames 和 components。`
+			+ (current && current.frameCount > 0
+				? `\n当前有 ${current.frameCount} 个画框：不会直接重写视觉代码，而是把按规范重设的提示加入会话输入框，由你检查后发送。`
+				: "\n当前设计没有画框：会直接写入规范与主题色。");
+		if (!(await askConfirm({ title: "应用设计体系？", message, confirmLabel: "应用设计体系" }))) return false;
+		if (!ownsCreation(job)) return false;
+		job.pending = true;
+		try {
+			const result = await api.design.applyTemplate(projectId, selected, templateId);
+			if (!isActiveLocalProject(projectId)) return false;
+			if (ownedJob.current !== job) {
+				useApp.getState().refreshFiles();
+				return false;
+			}
+			setSystemState({ templateId: result.templateId, backupAvailable: result.backupAvailable, frameCount: result.frameCount });
+			setRevision(v => v + 1);
+			useApp.getState().refreshFiles();
+			if (result.mode === "restyle" && result.prompt) {
+				let app = useApp.getState();
+				if (!app.handleId) {
+					await app.openSessionIn(projectId).catch(() => undefined);
+					app = useApp.getState();
+				}
+				if (app.handleId && app.activeProjectId === projectId) {
+					app.insertIntoPrompt(result.prompt);
+					app.openRightPanel("design");
+					app.pushNotice("info", "设计体系规范已写入并完成备份；重设提示已加入输入框，请检查后发送。");
+				} else {
+					app.pushNotice("info", "设计体系规范已写入并完成备份。请打开会话后让 AI 按规范重设画框。");
+				}
+			} else {
+				useApp.getState().pushNotice("info", "已应用设计体系并写入主题样式。");
+			}
+			return true;
+		} finally {
+			job.pending = false;
+			if (ownedJob.current !== job) releaseCreation(projectId, job);
+		}
+	};
+
+	const restoreBackup = async (job: Creation): Promise<void> => {
+		if (!selected || !ownsCreation(job) || job.pending) return;
+		if (!(await askConfirm({ title: "还原应用前备份？", message: `将恢复「${selected}」在应用设计体系前的 theme.css、DESIGN.md、frames 和 components。应用体系后新增或修改的画框源码会被还原。`, confirmLabel: "还原备份", danger: true }))) return;
+		if (!ownsCreation(job)) return;
+		job.pending = true;
+		try {
+			const state = await api.design.restoreBackup(projectId, selected);
+			if (!isActiveLocalProject(projectId) || ownedJob.current !== job) return;
+			setSystemState(state);
+			setRevision(v => v + 1);
+			useApp.getState().refreshFiles();
+			useApp.getState().pushNotice("info", "已还原应用设计体系前的备份。");
+		} finally {
+			job.pending = false;
+			if (ownedJob.current !== job) releaseCreation(projectId, job);
+		}
+	};
+
 	const controls = <>
 		{selected && <Select className="fw-design-select" aria-label="设计文档" value={selected} onChange={(event) => useDesignWorkspace.getState().select(projectId, event.target.value)}>
 			{names.map((name) => <option key={name} value={name}>{name}</option>)}
@@ -151,9 +225,12 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 		<Button size="sm" variant="primary" title="新建设计" aria-label="新建设计" disabled={creating} onClick={() => void createBlank()}>
 			<Icon name="plus" className="size-3.5" />{!compact && " 新建设计"}
 		</Button>
-		<Button size="sm" title="从模板新建" aria-label="从模板新建" aria-haspopup="dialog" disabled={creating} onClick={event => openGallery(event.currentTarget)}>
+		<Button size="sm" title="从模板新建" aria-label="从模板新建" aria-haspopup="dialog" disabled={creating} onClick={event => openGallery(event.currentTarget, "create")}>
 			<Icon name="palette" className="size-3.5" />{!compact && " 从模板新建"}
 		</Button>
+		{selected && <Button size="sm" title="设计体系" aria-label="设计体系" aria-haspopup="dialog" disabled={creating} onClick={event => openGallery(event.currentTarget, "apply")}>
+			<Icon name="sparkles" className="size-3.5" />{!compact && " 设计体系"}
+		</Button>}
 	</>;
 	return <>
 		{compact ? <div className="fw-design-compact-controls">{controls}</div> : <PageHeading icon="palette" title="设计画布"
@@ -163,10 +240,17 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 			: load.status === "loading" ? <div className="fw-design-loading" role="status">正在查找设计文档…</div>
 			: selected ? <OpenDesign key={selected} name={selected} projectId={projectId} requestedFrame={selection?.name === selected ? selection.frameId : undefined} revision={revision} compact={compact} />
 			: <WorkbenchEmpty icon="palette" title="没有找到设计文档" detail="新建空白设计或从模板开始，也可以把已有 .vetd 文件夹放到项目根目录再刷新。" />}
-		{gallery && <DesignTemplateGallery projectLabel={label} trigger={gallery.trigger} onClose={() => closeGallery(gallery.job)}
-			onCreate={async (name, templateId) => {
+		{gallery && <DesignTemplateGallery projectLabel={label} trigger={gallery.trigger} mode={gallery.mode}
+			currentTemplateId={gallery.mode === "apply" ? systemState?.templateId ?? null : null}
+			backupAvailable={gallery.mode === "apply" && !!systemState?.backupAvailable}
+			onClose={() => closeGallery(gallery.job)}
+			onCreate={gallery.mode === "create" ? async (name, templateId) => {
 				if (await createDesign(gallery.job, name, templateId)) closeGallery(gallery.job);
-			}} />}
+			} : undefined}
+			onApply={gallery.mode === "apply" ? async (templateId) => {
+				if (await applyTemplate(gallery.job, templateId)) closeGallery(gallery.job);
+			} : undefined}
+			onRestore={gallery.mode === "apply" ? () => restoreBackup(gallery.job) : undefined} />}
 	</>;
 }
 
