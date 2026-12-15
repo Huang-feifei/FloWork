@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { create } from "zustand";
 import type { DesignDocument } from "@shared/design";
 import { api, errorText } from "../../api/client";
 import { projectName, useApp } from "../../store";
@@ -8,10 +9,29 @@ import { askText } from "../PromptDialog";
 import { Badge, Button, Select } from "../ui";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignFramePreview } from "./DesignFramePreview";
+import { DesignTemplateGallery } from "./DesignTemplateGallery";
 import { useDesignWorkspace } from "../../lib/design-selection";
 import "./design.css";
 
 type Load<T> = { status: "loading" } | { status: "ready"; value: T } | { status: "error"; detail: string };
+
+// The canvas and compact inspector share one creation flow per project.
+interface Creation { pending: boolean }
+const useCreation = create<{ jobs: ReadonlyMap<string, Creation> }>(() => ({ jobs: new Map() }));
+
+function releaseCreation(projectId: string, job: Creation) {
+	const { jobs } = useCreation.getState();
+	if (jobs.get(projectId) !== job) return;
+	const next = new Map(jobs);
+	next.delete(projectId);
+	useCreation.setState({ jobs: next });
+}
+
+function isActiveLocalProject(projectId: string) {
+	const { activeProjectId, projects } = useApp.getState();
+	const project = projects.projects.find(p => p.id === projectId);
+	return activeProjectId === projectId && !!project && !project.hostId && !project.missing;
+}
 
 function OpenDesign({ projectId, name, requestedFrame, revision, compact }: {
 	projectId: string; name: string; requestedFrame: string | undefined; revision: number; compact: boolean;
@@ -45,7 +65,9 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 	const [load, setLoad] = useState<Load<string[]>>({ status: "loading" });
 	const selection = useDesignWorkspace(s => s.selected[projectId]);
 	const [revision, setRevision] = useState(0);
-	const [creating, setCreating] = useState(false);
+	const ownedJob = useRef<Creation | null>(null);
+	const [gallery, setGallery] = useState<{ job: Creation; trigger: HTMLButtonElement } | null>(null);
+	const creating = useCreation(s => s.jobs.has(projectId));
 	const filesVersion = useApp(s => s.filesVersion);
 	useEffect(() => {
 		let active = true;
@@ -56,19 +78,65 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 		return () => { active = false; };
 	}, [projectId, revision, filesVersion]);
 
-	const createDesign = async () => {
-		setCreating(true);
+	useLayoutEffect(() => () => {
+		const job = ownedJob.current;
+		ownedJob.current = null;
+		// A create RPC cannot be cancelled. Keep its lock until it settles, but ignore stale UI results.
+		if (job && !job.pending) releaseCreation(projectId, job);
+	}, [projectId]);
+
+	const beginCreation = () => {
+		const { jobs } = useCreation.getState();
+		if (jobs.has(projectId) || !isActiveLocalProject(projectId)) return;
+		const job: Creation = { pending: false };
+		ownedJob.current = job;
+		useCreation.setState({ jobs: new Map(jobs).set(projectId, job) });
+		return job;
+	};
+	const ownsCreation = (job: Creation) => ownedJob.current === job && isActiveLocalProject(projectId);
+	const endCreation = (job: Creation) => {
+		if (ownedJob.current === job) ownedJob.current = null;
+		releaseCreation(projectId, job);
+	};
+	const createDesign = async (job: Creation, name: string, templateId?: string) => {
+		if (!ownsCreation(job) || job.pending) return false;
+		job.pending = true;
 		try {
-			const input = await askText({ title: "新建设计", placeholder: "例如：产品控制台（自动添加 .vetd）" });
-			if (input === null || useApp.getState().activeProjectId !== projectId) return;
-			const created = await api.design.create(projectId, input);
+			const created = await api.design.create(projectId, name, templateId);
+			if (!isActiveLocalProject(projectId)) return false;
+			if (ownedJob.current !== job) {
+				// Another view of this project may still be open; update its list, not its selection.
+				useApp.getState().refreshFiles();
+				return false;
+			}
 			useDesignWorkspace.getState().select(projectId, created.name, created.frameId);
 			setLoad(prev => ({ status: "ready", value: [...new Set([...(prev.status === "ready" ? prev.value : []), created.name])].sort((a, b) => a.localeCompare(b)) }));
 			setRevision(v => v + 1);
 			useApp.getState().refreshFiles();
+			return true;
+		} finally {
+			job.pending = false;
+			if (ownedJob.current !== job) releaseCreation(projectId, job);
+		}
+	};
+	const createBlank = async () => {
+		const job = beginCreation();
+		if (!job) return;
+		try {
+			const input = await askText({ title: "新建设计", placeholder: "例如：产品控制台（自动添加 .vetd）" });
+			if (input !== null) await createDesign(job, input);
 		} catch (error) {
-			useApp.getState().pushNotice("error", errorText(error));
-		} finally { setCreating(false); }
+			if (ownsCreation(job)) useApp.getState().pushNotice("error", errorText(error));
+		} finally { endCreation(job); }
+	};
+	const openGallery = (trigger: HTMLButtonElement) => {
+		const job = beginCreation();
+		if (job) setGallery({ job, trigger });
+	};
+	const closeGallery = (job: Creation) => {
+		if (ownedJob.current !== job || job.pending) return;
+		setGallery(null);
+		endCreation(job);
 	};
 
 	const names = load.status === "ready" ? load.value : [];
@@ -80,8 +148,11 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 		<Button size="sm" title="刷新设计文档与快照" aria-label="刷新设计文档与快照" onClick={() => setRevision(v => v + 1)}>
 			<Icon name="refresh" className="size-3.5" />{!compact && " 刷新"}
 		</Button>
-		<Button size="sm" variant="primary" title="新建设计" aria-label="新建设计" disabled={creating} onClick={() => void createDesign()}>
+		<Button size="sm" variant="primary" title="新建设计" aria-label="新建设计" disabled={creating} onClick={() => void createBlank()}>
 			<Icon name="plus" className="size-3.5" />{!compact && " 新建设计"}
+		</Button>
+		<Button size="sm" title="从模板新建" aria-label="从模板新建" aria-haspopup="dialog" disabled={creating} onClick={event => openGallery(event.currentTarget)}>
+			<Icon name="palette" className="size-3.5" />{!compact && " 从模板新建"}
 		</Button>
 	</>;
 	return <>
@@ -91,7 +162,11 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 		{load.status === "error" ? <WorkbenchEmpty icon="palette" title="无法读取项目设计" detail={load.detail} />
 			: load.status === "loading" ? <div className="fw-design-loading" role="status">正在查找设计文档…</div>
 			: selected ? <OpenDesign key={selected} name={selected} projectId={projectId} requestedFrame={selection?.name === selected ? selection.frameId : undefined} revision={revision} compact={compact} />
-			: <WorkbenchEmpty icon="palette" title="没有找到设计文档" detail="点击新建设计，或把已有 .vetd 文件夹放到项目根目录再刷新。" />}
+			: <WorkbenchEmpty icon="palette" title="没有找到设计文档" detail="新建空白设计或从模板开始，也可以把已有 .vetd 文件夹放到项目根目录再刷新。" />}
+		{gallery && <DesignTemplateGallery projectLabel={label} trigger={gallery.trigger} onClose={() => closeGallery(gallery.job)}
+			onCreate={async (name, templateId) => {
+				if (await createDesign(gallery.job, name, templateId)) closeGallery(gallery.job);
+			}} />}
 	</>;
 }
 

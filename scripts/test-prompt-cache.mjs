@@ -18,7 +18,7 @@ try {
 		stdin: { contents: 'export * from "./src/worker/planning.ts"; export * from "./src/worker/adapter.ts"; export * from "./src/renderer/src/lib/usage.ts";', resolveDir: root, loader: "ts" },
 		bundle: true, platform: "node", format: "esm", packages: "external", outfile: bundle, logLevel: "silent", tsconfig: join(root, "tsconfig.node.json"),
 	});
-	const { createPlanningExtension, toChatMessage, summarizeUsage } = await import(pathToFileURL(bundle).href);
+	const { createPlanningExtension, toChatMessage, summarizeUsage, sessionUsage } = await import(pathToFileURL(bundle).href);
 	let mode = "execute";
 	const handlers = new Map();
 	createPlanningExtension({ getMode: () => mode })({
@@ -103,6 +103,32 @@ try {
 	assert.equal(totals.lastContext, 32055, "上下文占用取最近请求，不使用累计用量");
 	assert.deepEqual(summarizeUsage([]), { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, lastContext: 0 });
 	console.log("✓ 状态栏累计输入包含缓存写入，缓存读写明细与最近上下文统计正确");
+	const view = sessionUsage([user("ignored"), message], model);
+	assert.equal(view.modelLabel, "offline-fixture / offline-fixture");
+	assert.equal(view.windowSize, 200000);
+	assert.deepEqual(view.latest, { total: 32055, uncached: 4, read: 5157, write: 26887, output: 7, hitRate: 5157 / 32048 * 100 });
+	assert.equal(view.remaining, 200000 - 32055);
+	assert.equal(view.percent, 32055 / 200000 * 100);
+	assert.deepEqual(view.totals, { input: 32048, output: 7, cacheRead: 5157, cacheWrite: 26887, cost: normal.output.usage.cost.total, requests: 1, cacheHitRate: 5157 / 32048 * 100 });
+	assert.ok(view.parts.some((part) => part.key === "remaining" && part.value === 200000 - 32055));
+	assert.equal(view.parts.reduce((sum, part) => sum + part.value, 0), 200000, "容量已知时面积图分类与剩余空间之和等于容量");
+	const later = { ...message, usage: { input: 100, output: 40, cacheRead: 0, cacheWrite: 0, totalTokens: 140, cost: { total: 0.0001 } } };
+	const multiple = sessionUsage([message, later], model);
+	assert.equal(multiple.latest.total, 140, "最近请求应覆盖较早请求");
+	assert.equal(multiple.totals.requests, 2);
+	assert.equal(multiple.totals.input, 32148);
+	assert.equal(multiple.totals.output, 47);
+	assert.equal(multiple.totals.cacheHitRate, 5157 / 32148 * 100, "摘要应保留本分支累计缓存命中率，而不是最近一次命中率");
+	const emptyView = sessionUsage([], model);
+	assert.equal(emptyView.latest, null);
+	assert.equal(emptyView.parts.length, 0);
+	assert.equal(emptyView.totals.requests, 0);
+	const noCapacity = sessionUsage([message], undefined);
+	assert.equal(noCapacity.windowSize, null);
+	assert.equal(noCapacity.percent, null);
+	assert.equal(noCapacity.remaining, null);
+	assert.equal(noCapacity.parts.reduce((sum, part) => sum + part.value, 0), 32055, "容量未知时仅统计已计量明细");
+	console.log("✓ 会话用量卡：最近请求、缓存命中率、面积图构成、剩余容量与分支累计");
 	assert.equal(networkCalls, 0);
 	console.log("PROMPT CACHE REGRESSION OK（纯内存传输，零网络、零模型调用）");
 } finally {

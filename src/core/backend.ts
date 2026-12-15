@@ -345,9 +345,13 @@ export class Backend {
 				const root = await designProjectRoot(this.projects, params.projectId);
 				return readDesignThumbnail(root, params.name, params.snapshot);
 			}
+			case "design.templates":
+				return (await import("./design-templates")).listDesignTemplates();
 			case "design.create": {
 				const params = (rawParams ?? {}) as BackendMethods["design.create"]["params"];
-				return createDesignDocument(await designProjectRoot(this.projects, params.projectId), params.name);
+				const root = await designProjectRoot(this.projects, params.projectId);
+				const template = params.templateId === undefined ? undefined : (await import("./design-templates")).resolveDesignTemplate(params.templateId);
+				return createDesignDocument(root, params.name, template);
 			}
 			case "design.target": {
 				const params = (rawParams ?? {}) as BackendMethods["design.target"]["params"];

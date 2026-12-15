@@ -34,7 +34,7 @@ try {
 	const bundle = join(base, "subagent.mjs");
 	await build({
 		stdin: {
-			contents: 'export * from "./src/worker/subagent.ts"; export * from "./src/worker/subagent/connection-guard.ts"; export * from "./src/worker/trust.ts"; export * from "./src/worker/session-host.ts"; export * from "./src/shared/subagent-settings.ts";',
+			contents: 'export * from "./src/worker/subagent.ts"; export * from "./src/worker/subagent/cache-key.ts"; export * from "./src/worker/subagent/connection-guard.ts"; export * from "./src/worker/trust.ts"; export * from "./src/worker/session-host.ts"; export * from "./src/shared/subagent-settings.ts";',
 			resolveDir: root,
 			loader: "ts",
 		},
@@ -70,6 +70,26 @@ try {
 	const both = mod.discoverAgents(cwd, "both");
 	assert.deepEqual(both.agents.map((a) => a.name).sort(), ["reviewer", "scout", "shared"]);
 	assert.equal(both.agents.find((a) => a.name === "shared")?.source, "project", "项目级覆盖同名用户级");
+
+	// 子代理缓存亲和标识：相同 agent/工具/目录/模型复用，任务内容和个人上下文不进入 key。
+	const cacheBase = {
+		agent: { name: "scout", source: "user", systemPrompt: "Be a scout.", filePath: join(agentDir, "agents", "scout.md") },
+		tools: ["read", "grep"], cwd, model: { provider: "mapgie", id: "gpt-test", baseUrl: "http://127.0.0.1:3425/v1" }, thinkingLevel: "high",
+	};
+	const cacheId = mod.subagentCacheSessionId(cacheBase);
+	assert.match(cacheId, /^subagent-[a-f0-9]{40}$/);
+	assert.equal(mod.subagentCacheSessionId({ ...cacheBase, agent: { ...cacheBase.agent }, tools: [...cacheBase.tools] }), cacheId, "相同配置应复用稳定缓存标识");
+	assert.ok(cacheId.length <= 128, "稳定标识长度不能超过会话 ID 上限");
+	for (const patch of [
+		{ tools: ["read"] },
+		{ cwd: join(base, "other-project") },
+		{ model: { ...cacheBase.model, id: "other-model" } },
+		{ thinkingLevel: "low" },
+		{ agent: { ...cacheBase.agent, systemPrompt: "Changed" } },
+		{ agent: { ...cacheBase.agent, name: "other" } },
+	]) {
+		assert.notEqual(mod.subagentCacheSessionId({ ...cacheBase, ...patch }), cacheId, `不同缓存范围应产生不同标识：${Object.keys(patch).join(",")}`);
+	}
 
 	// .pi/agents 属于需要信任的项目资源
 	assert.equal(mod.getProjectTrust(cwd).state, "untrusted");

@@ -50,6 +50,18 @@ export function createdDesignFromDetails(value: unknown): CreatedDesign | null {
 		&& typeof frameId === "string" && frameId.length > 0 && frameId.length <= 128 ? { name, frameId } : null;
 }
 
+export interface DesignTemplateSummary {
+	id: string;
+	name: string;
+	description: string;
+	category: string;
+	vibe: "light" | "dark";
+	palette: string[];
+	source: string;
+	author: string;
+	license: string;
+}
+
 /** 设计文档操作；预览由独立的桌面视图托管。 */
 export interface DesignMethods {
 	/** 列出项目根目录下第一层的真实 `.vetd` 目录名 */
@@ -57,7 +69,8 @@ export interface DesignMethods {
 	"design.read": { params: { projectId: string; name: string }; result: DesignDocument };
 	/** 读取快照图片（有界、仅 .snapshots 内的普通文件，且必须是 PNG/JPEG 位图），返回内联 data URL */
 	"design.thumbnail": { params: { projectId: string; name: string; snapshot: string }; result: { dataUrl: string } };
-	"design.create": { params: { projectId: string; name: string }; result: CreatedDesign };
+	"design.templates": { params: undefined; result: DesignTemplateSummary[] };
+	"design.create": { params: { projectId: string; name: string; templateId?: string }; result: CreatedDesign };
 	"design.target": { params: DesignTarget; result: { file: string; title: string } };
 }
 

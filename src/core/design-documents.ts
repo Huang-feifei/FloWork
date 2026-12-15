@@ -559,7 +559,7 @@ async function cleanupNewDesignDir(rootReal: string, dirAbs: string): Promise<vo
  * 在项目根目录独占创建一个可用的 `.vetd` 设计：`design.json`、`frames/home.tsx`。
  * 同名目录已存在时绝不覆盖，只返回友好错误。
  */
-export async function createDesignDocument(root: unknown, input: unknown): Promise<{ name: string; frameId: string }> {
+export async function createDesignDocument(root: unknown, input: unknown, template?: { frameSource: string; themeCss: string; designMd: string; attribution: string }): Promise<{ name: string; frameId: string }> {
 	const rootReal = await resolveProjectRoot(root);
 	const name = normalizeNewDesignName(input);
 	const dirAbs = join(rootReal, name);
@@ -594,12 +594,17 @@ export async function createDesignDocument(root: unknown, input: unknown): Promi
 				y: 0,
 				width: STARTER_WIDTH,
 				height: STARTER_HEIGHT,
-				title: "开始页",
+				title: template ? "风格起始页" : "开始页",
 				radius: 12,
 			}],
 		};
 		await writeFile(join(dirReal, "design.json"), `${JSON.stringify(manifest, null, "\t")}\n`, { encoding: "utf8", flag: "wx" });
-		await writeFile(join(dirReal, "frames", "home.tsx"), STARTER_FRAME_SOURCE, { encoding: "utf8", flag: "wx" });
+		await writeFile(join(dirReal, "frames", "home.tsx"), template?.frameSource ?? STARTER_FRAME_SOURCE, { encoding: "utf8", flag: "wx" });
+		if (template) {
+			for (const [file, text] of [["theme.css", template.themeCss], ["DESIGN.md", template.designMd], ["TEMPLATE-LICENSE.txt", template.attribution]] as const) {
+				await writeFile(join(dirReal, file), text, { encoding: "utf8", flag: "wx" });
+			}
+		}
 		// 复用只读通道的 manifest / 路径 / 链接校验，确认刚写出的设计真实可用。
 		const target = await readDesignFrameTarget(rootReal, name, STARTER_FRAME_ID);
 		return { name, frameId: target.frame.id };

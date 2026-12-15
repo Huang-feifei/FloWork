@@ -116,7 +116,8 @@ export const api = {
 	servePreview: (root: string) => call("preview.serve", { root }),
 	design: {
 		list: (projectId: string) => call("design.list", { projectId }),
-		create: (projectId: string, name: string) => call("design.create", { projectId, name }),
+		templates: () => call("design.templates", undefined),
+		create: (projectId: string, name: string, templateId?: string) => call("design.create", { projectId, name, ...(templateId === undefined ? {} : { templateId }) }),
 		target: (projectId: string, name: string, frameId: string) => call("design.target", { projectId, name, frameId }),
 		read: (projectId: string, name: string) => call("design.read", { projectId, name }),
 		thumbnail: (projectId: string, name: string, snapshot: string) => call("design.thumbnail", { projectId, name, snapshot }),

@@ -142,6 +142,8 @@ interface AppState extends SessionSlice {
 	approvalMode: ApprovalMode;
 	/** 需要填入输入框的文本（回溯 / 分叉时返回的原消息，或从队列取回的消息）；seq 变化时输入框读取 */
 	draft: { text: string; images?: ImageAttachment[]; seq: number; append?: boolean };
+	/** 已经应用到输入框的 draft.seq，避免切换设置页等重挂输入框时重复填入旧草稿 */
+	draftAppliedSeq: number;
 	/** 版本更新提示：启动时发现版本变化则置为当前版本号，null 表示不弹 */
 	updatedTo: string | null;
 	/** 右侧工具面板；null 表示收起。 */
@@ -250,6 +252,8 @@ interface AppState extends SessionSlice {
 	openPreview(path: string | null, hostId?: string | null): void;
 	/** 把文本追加到输入框（例如引用文件路径） */
 	insertIntoPrompt(text: string, image?: ImageAttachment): void;
+	/** 标记当前草稿已被输入框读取；只允许前进 */
+	markDraftApplied(seq: number): void;
 	/** 显示 / 关闭「已更新到」弹窗；传 null 关闭 */
 	setUpdatedTo(version: string | null): void;
 	refreshFiles(): void;
@@ -706,6 +710,7 @@ export const useApp = create<AppState>()((set, get) => {
 		notices: [],
 		approvalMode: storedApprovalMode(),
 		draft: { text: "", seq: 0 },
+		draftAppliedSeq: 0,
 		updatedTo: null,
 		rightPanel: storedPanel(),
 		lastRightPanel: storedPanel(LAST_PANEL_KEY) ?? storedPanel() ?? "session",
@@ -1410,6 +1415,11 @@ export const useApp = create<AppState>()((set, get) => {
 				draft: { text, seq: s.draft.seq + 1, append: true },
 				...(image ? { pendingImages: [...s.pendingImages, image] } : {}),
 			}));
+		},
+
+		markDraftApplied(seq) {
+			if (seq <= get().draftAppliedSeq) return;
+			set({ draftAppliedSeq: seq });
 		},
 
 		refreshFiles() {

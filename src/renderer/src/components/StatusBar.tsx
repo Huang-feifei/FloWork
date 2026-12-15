@@ -1,10 +1,12 @@
 /** 底部状态行：项目、会话数、待确认项与用量。 */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
+import { useBrowserOcclusion } from "../lib/browser";
 import { formatTokens } from "../lib/format";
-import { summarizeUsage } from "../lib/usage";
+import { sessionUsage } from "../lib/usage";
 import { projectName, useApp, waitingCount } from "../store";
 import { Icon } from "./Icon";
+import { UsageCard } from "./usage/UsageCard";
 
 /** 与会话运行数区分：面板收起后也能发现本项目仍在运行的服务。 */
 function ProjectServiceStatus({ projectId }: { projectId: string }) {
@@ -31,42 +33,87 @@ function ProjectServiceStatus({ projectId }: { projectId: string }) {
 	}}>项目进程{count !== null && ` · ${count}`}</button>;
 }
 
-function Usage() {
+function Usage({ project }: { project: string }) {
 	const state = useApp((s) => s.state);
 	const messages = useApp((s) => s.messages);
+	const [open, setOpen] = useState(false);
+	const root = useRef<HTMLDivElement>(null);
+	const trigger = useRef<HTMLButtonElement>(null);
+	const usage = useMemo(() => sessionUsage(messages, state?.model), [messages, state?.model]);
+	const totals = usage.totals;
+	const contextPct = usage.percent === null ? null : Math.min(100, Math.max(0, Math.round(usage.percent)));
+	const hasUsage = totals.requests > 0 || usage.latest !== null;
+	useBrowserOcclusion(open);
 
-	const totals = useMemo(() => summarizeUsage(messages), [messages]);
+	const close = () => {
+		setOpen(false);
+		trigger.current?.focus({ preventScroll: true });
+	};
 
-	const contextWindow = state?.model?.contextWindow;
-	const contextPct = contextWindow && totals.lastContext ? Math.min(100, Math.round((totals.lastContext / contextWindow) * 100)) : null;
+	useEffect(() => {
+		if (!open) return;
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || event.defaultPrevented) return;
+			event.preventDefault();
+			setOpen(false);
+			trigger.current?.focus({ preventScroll: true });
+		};
+		const outside = (event: PointerEvent) => {
+			if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false);
+		};
+		window.addEventListener("keydown", onKey);
+		window.addEventListener("pointerdown", outside);
+		return () => {
+			window.removeEventListener("keydown", onKey);
+			window.removeEventListener("pointerdown", outside);
+		};
+	}, [open]);
 
 	return (
-		<>
-			{totals.input + totals.output > 0 && (
-				<span
-					className="shrink-0 px-2.5 tabular-nums"
-					title={`累计输入 ${totals.input.toLocaleString()}（含缓存读 ${totals.cacheRead.toLocaleString()} / 写 ${totals.cacheWrite.toLocaleString()}）/ 输出 ${totals.output.toLocaleString()} token 与费用`}
-				>
-					↑{formatTokens(totals.input)} ↓{formatTokens(totals.output)}
-					{totals.cost > 0 ? ` $${totals.cost.toFixed(3)}` : ""}
-				</span>
-			)}
-			{contextPct !== null && (
-				<span
-					className="flex shrink-0 items-center gap-1.5 px-2.5"
-					title="最近一次请求占用的上下文窗口"
-				>
-					ctx
-					<span className="h-1.5 w-14 overflow-hidden rounded-full bg-panel-2">
-						<span
-							className={`block h-full rounded-full ${contextPct >= 80 ? "bg-warn" : "bg-primary"}`}
-							style={{ width: `${contextPct}%` }}
-						/>
+		<div ref={root} className="fw-usage-anchor">
+			<button
+				ref={trigger}
+				type="button"
+				className="fw-usage-trigger"
+				aria-label="会话用量"
+				aria-haspopup="dialog"
+				aria-expanded={open}
+				aria-controls={open ? "fw-usage-popover" : undefined}
+				title="查看当前会话上下文、缓存和累计用量"
+				onClick={() => setOpen((value) => !value)}
+			>
+				{hasUsage ? (
+					<span className="tabular-nums">
+						↑{formatTokens(totals.input)} ↓{formatTokens(totals.output)}
+						{totals.cost > 0 ? ` $${totals.cost.toFixed(3)}` : ""}
 					</span>
-					<span className="tabular-nums">{contextPct}%</span>
-				</span>
+				) : <span>用量</span>}
+				{contextPct !== null && (
+					<span className="flex items-center gap-1" title="最近一次请求占用的上下文窗口">
+						ctx
+						<span className="h-1.5 w-10 overflow-hidden rounded-full bg-panel-2">
+							<span
+								className={`block h-full rounded-full ${contextPct >= 80 ? "bg-warn" : "bg-primary"}`}
+								style={{ width: `${contextPct}%` }}
+							/>
+						</span>
+						<span className="tabular-nums">{contextPct}%</span>
+					</span>
+				)}
+				<Icon name={open ? "chevron-down" : "chevron-up"} className="size-3" />
+			</button>
+			{open && (
+				<div id="fw-usage-popover" className="fw-usage-popover" role="dialog" aria-label="会话用量">
+					<UsageCard
+						key={state?.sessionId ?? "draft"}
+						usage={usage}
+						project={project}
+						session={state?.sessionName ?? ""}
+						onClose={close}
+					/>
+				</div>
 			)}
-		</>
+		</div>
 	);
 }
 
@@ -131,7 +178,7 @@ export function StatusBar() {
 						{text}
 					</span>
 				))}
-			{view === "chat" && <Usage />}
+			{view === "chat" && <Usage project={project ? projectName(project) : ""} />}
 			{node && <span className="px-2.5 text-faint">node {node}</span>}
 			<span className="px-2.5 text-faint">桌面版</span>
 		</footer>

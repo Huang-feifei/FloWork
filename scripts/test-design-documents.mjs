@@ -348,6 +348,25 @@ try {
 			await assert.rejects(backend.handle("design.read", { projectId: localId }), /设计目录名称/);
 			await assert.rejects(backend.handle("design.thumbnail", { projectId: localId, name: "multi.vetd" }), /快照名称/);
 		});
+		await test("离线模板选择、新建设计、许可与同名保护", async () => {
+			const templates = await backend.handle("design.templates", undefined);
+			assert.equal(templates.length, 62);
+			assert.equal(new Set(templates.map(t => t.id)).size, templates.length);
+			for (const t of templates) assert.ok(t.palette.length >= 3 && !('designMd' in t) && !('themeCss' in t));
+			const create = (templateId, projectId = localId) => backend.handle("design.create", { projectId, name: "风格回归", templateId });
+			await assert.rejects(create("../bad"), /未知的设计模板/);
+			await assert.rejects(create(templates[0].id, sshId), /远程项目/);
+			const target = join(project, "风格回归.vetd");
+			assert.ok(!existsSync(target));
+			const selected = templates.find(t => t.license === "CC-BY-4.0");
+			const { name, frameId } = await create(selected.id);
+			assert.ok(readFileSync(join(target, "TEMPLATE-LICENSE.txt"), "utf8").includes(selected.source));
+			assert.ok(readFileSync(join(target, "theme.css"), "utf8").includes("--color-surface:"));
+			assert.ok(readFileSync(join(target, "DESIGN.md"), "utf8").length > 100);
+			assert.ok(readFileSync(join(target, "frames/home.tsx"), "utf8").includes(JSON.stringify(selected.name)));
+			assert.equal((await readDesignDocument(project, name)).frames[0].id, frameId);
+			await assert.rejects(create(templates[0].id), /已存在/);
+		});
 		await test("designProjectRoot 只接受登记过的本地项目", async () => {
 			const state = {
 				projects: [

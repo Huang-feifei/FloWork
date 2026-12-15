@@ -357,14 +357,16 @@ function PromptInput() {
 	const { sendPrompt, abort } = useApp.getState();
 	const ref = useRef<HTMLTextAreaElement>(null);
 	const draft = useApp((s) => s.draft);
+	const draftAppliedSeq = useApp((s) => s.draftAppliedSeq);
 
 	useEffect(() => {
 		if (ready) ref.current?.focus();
 	}, [ready]);
 
-	// 回溯 / 分叉 / 从队列取回后把内容填回输入框
+	// 回溯 / 分叉 / 从队列取回后把内容填回输入框；每个草稿只消费一次，
+	// 否则切到设置等页面导致输入框重挂时会重新填入旧草稿。
 	useEffect(() => {
-		if (draft.seq === 0) return;
+		if (draft.seq === 0 || draft.seq <= draftAppliedSeq) return;
 		if (draft.append) {
 			if (draft.text)
 				setText((prev) => (prev && !/\s$/.test(prev) ? `${prev} ${draft.text} ` : `${prev}${draft.text} `));
@@ -373,8 +375,9 @@ function PromptInput() {
 			const current = useApp.getState().pendingImages;
 			setImages(draft.append ? [...current, ...draft.images] : [...draft.images]);
 		}
+		useApp.getState().markDraftApplied(draft.seq);
 		ref.current?.focus();
-	}, [draft, setImages]);
+	}, [draft, draftAppliedSeq, setImages]);
 
 	// 自适应高度
 	useLayoutEffect(() => {

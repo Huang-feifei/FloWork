@@ -53,7 +53,7 @@ function tryLink(target, path) {
 const moduleExports = await (async () => {
 	await build({
 		stdin: {
-			contents: 'export * from "./src/core/design-documents.ts";\nexport * from "./src/core/design-compiler.ts";',
+			contents: 'export * from "./src/core/design-documents.ts";\nexport * from "./src/core/design-compiler.ts";\nexport * from "./src/core/design-templates.ts";',
 			resolveDir: root,
 			loader: "ts",
 		},
@@ -140,6 +140,17 @@ try {
 	await test("isCurrent：源码或新增 theme.css 后失效", async () => {
 		writeFileSync(join(project, created.name, "frames", "home.tsx"), "\n// changed\n", { flag: "a" });
 		assert.equal(await compiled.isCurrent(), false);
+	});
+
+	await test("编译：浅色和深色模板均生成离线主题色与可编辑首页", async () => {
+		const templates = moduleExports.listDesignTemplates();
+		for (const vibe of ["light", "dark"]) {
+			const style = templates.find(t => t.vibe === vibe);
+			const file = await createDesignDocument(project, `template-${vibe}`, moduleExports.resolveDesignTemplate(style.id));
+			const preview = await compileDesignFrame(project, file.name, file.frameId);
+			assert.ok(preview.css.includes(".bg-surface") && preview.css.includes(style.palette[0]));
+			assert.ok(preview.js.includes(style.name));
+		}
 	});
 
 	const themeDesign = await createDesignDocument(project, "theme-check");

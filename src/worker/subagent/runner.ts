@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { START_PROJECT_SERVICE } from "../project-service-command";
 import { isProjectTrusted } from "../trust";
+import { subagentCacheSessionId } from "./cache-key";
 import { confirmSubagentConnection } from "./connection-guard";
 import { isDirectory } from "./discovery";
 import {
@@ -110,6 +111,8 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 	const excludedTools = ["subagent", START_PROJECT_SERVICE];
 	const configuredTools = agent.tools?.filter((tool) => !excludedTools.includes(tool));
 	const tools = configuredTools && configuredTools.length > 0 ? configuredTools : DEFAULT_AGENT_TOOLS;
+	// 子代理仍然使用独立内存上下文，只共享相同提示词/工具前缀的缓存亲和标识。
+	const cacheSessionId = subagentCacheSessionId({ agent, tools, cwd: childCwd, model, thinkingLevel });
 
 	let session: AgentSession | undefined;
 	try {
@@ -122,7 +125,7 @@ export async function runAgent(options: RunAgentOptions): Promise<SubagentResult
 			modelRuntime: host.getModelRuntime(),
 			settingsManager,
 			resourceLoader: loader,
-			sessionManager: SessionManager.inMemory(childCwd),
+			sessionManager: SessionManager.inMemory(childCwd, { id: cacheSessionId }),
 			model,
 			thinkingLevel,
 			tools,
