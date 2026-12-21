@@ -10,6 +10,7 @@ import { canToggleRightPanel, projectSidebarVisible, useApp } from "../store";
 import { requestAppUpdateCheck } from "./AppUpdateNotice";
 import { Icon, type IconName } from "./Icon";
 import { Menu, type MenuItem } from "./sidebar/Menu";
+import { NoticeCenterButton } from "./NoticeCenter";
 
 const MENUS = ["文件", "编辑", "视图", "会话", "终端", "帮助"] as const;
 type MenuName = (typeof MENUS)[number];
@@ -54,7 +55,7 @@ function LayoutToggle({ icon, label, on, controls, onClick }: { icon: IconName; 
 	);
 }
 
-export function TitleBar() {
+export function TitleBar({ sidebarWidth, children }: { sidebarWidth?: number; children: React.ReactNode }) {
 	const sidebarOpen = useApp(projectSidebarVisible);
 	const rightPanel = useApp((s) => s.rightPanel);
 	const canToggleTools = useApp(canToggleRightPanel);
@@ -86,6 +87,13 @@ export function TitleBar() {
 				return [
 					{ label: sidebarOpen ? "隐藏项目栏" : "显示项目栏", hint: isMac ? "⌘B" : "Ctrl+B", disabled: !hasProjectSidebar, onClick: () => s.toggleSidebar() },
 					{ label: canToggleTools && rightPanel ? "收起工具面板" : "打开工具面板", hint: isMac ? "⌘⌥B" : "Ctrl+Alt+B", disabled: !canToggleTools, onClick: s.toggleRightPanel },
+					{ label: "Git 工作台", onClick: () => s.setView("git") },
+					{ label: "GitHub 工作台", onClick: () => s.setView("github") },
+					{ label: "本地知识库", onClick: () => s.setView("knowledge") },
+					{ label: "智能体中心", onClick: () => s.setView("agents") },
+					{ label: "智能体团队", onClick: () => s.setView("teams") },
+					{ label: "定时与批量任务", onClick: () => s.setView("automation") },
+					{ label: "发版中心", onClick: () => s.setView("release") },
 					{ label: "数据库工作台", onClick: () => s.setView("database") },
 					{ label: "打开内置浏览器", onClick: () => s.openRightPanel("browser") },
 				];
@@ -186,45 +194,47 @@ export function TitleBar() {
 	}, []);
 
 	return (
-		<header className={`fw-titlebar relative flex h-12 shrink-0 items-center gap-3 px-4 select-none ${isMac ? "pl-[78px]" : ""}`}>
-			<button
-				type="button"
-				title={`应用菜单：${MENUS.join(" / ")}`}
-				onClick={(e) => {
-					const rect = e.currentTarget.getBoundingClientRect();
-					setOpen(open?.name === "root" ? null : { name: "root", x: rect.left, y: rect.bottom });
-				}}
-				className={`flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-panel-2 hover:text-fg ${
-					open?.name === "root" ? "bg-panel-2 text-fg" : "text-muted"
-				}`}
-			>
-				<Icon name="menu" className="size-4" />
-			</button>
+		<header className="fw-titlebar relative flex shrink-0 items-center select-none">
+			<div className="fw-title-sidebar" data-mac={isMac} data-docked={!!sidebarWidth} style={{ width: sidebarWidth, paddingInlineStart: isMac ? 78 : 8 }}>
+				<button
+					type="button"
+					title={`应用菜单：${MENUS.join(" / ")}`}
+					onClick={(e) => {
+						const rect = e.currentTarget.getBoundingClientRect();
+						setOpen(open?.name === "root" ? null : { name: "root", x: rect.left, y: rect.bottom });
+					}}
+					className={`flex size-7 shrink-0 items-center justify-center rounded-md hover:bg-panel-2 hover:text-fg ${
+						open?.name === "root" ? "bg-panel-2 text-fg" : "text-muted"
+					}`}
+				>
+					<Icon name="menu" className="size-4" />
+				</button>
+				<button
+					type="button"
+					title="工作台"
+					onClick={() => useApp.getState().setView(useApp.getState().projects.projects.length === 0 ? "welcome" : "chat")}
+					className="fw-brand flex items-center"
+				>
+					<span className="fw-brand-mark" aria-hidden="true">✻</span>
+					FloWork
+				</button>
+				{/* Electron 的拖拽区域只覆盖空白，避免吃掉按钮点击。 */}
+				<div className="app-drag min-w-1 flex-1 self-stretch" />
+				{hasProjectSidebar && <>
+					<LayoutToggle icon="search" label={`搜索（${isMac ? "⌘K" : "Ctrl+K"}）`} onClick={() => useApp.getState().setPalette(true)} />
+					<LayoutToggle icon="panel-left" label={`切换项目栏（${isMac ? "⌘B" : "Ctrl+B"}）`} controls="fw-project-sidebar" on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />
+				</>}
+			</div>
+			{children || <div className="app-drag min-w-4 flex-1 self-stretch" />}
 
-			{/*
-			 * 可拖拽区只给标题左右两块空白：实测把 drag 放在整条 header 上时，
-			 * 靠左的按钮即使计算样式是 no-drag，真实鼠标点击仍会被拖拽区吃掉（不进渲染进程）。
-			 * 因此所有按钮一律不落在拖拽区里。
-			 */}
-			<button
-				type="button"
-				title="工作台"
-				onClick={() => useApp.getState().setView(useApp.getState().projects.projects.length === 0 ? "welcome" : "chat")}
-				className="fw-brand flex shrink-0 items-center gap-2.5"
-			>
-				<span className="fw-brand-mark" aria-hidden="true">✻</span>
-				FloWork
-			</button>
-			<div className="app-drag min-w-4 flex-1 self-stretch" />
-
+			<NoticeCenterButton />
 			<div className="fw-title-tools" role="group" aria-label="窗口工具">
 				{view !== "welcome" && <LayoutToggle icon="square-terminal" label={`${terminalLabel}（Ctrl+\`）`} on={terminalPanel} controls={inRemote ? "fw-remote-terminal" : "fw-terminal-panel"} onClick={useApp.getState().toggleTerminalSurface} />}
-				{hasProjectSidebar && <LayoutToggle icon="panel-left" label={`切换项目栏（${isMac ? "⌘B" : "Ctrl+B"}）`} controls="fw-project-sidebar" on={sidebarOpen} onClick={() => useApp.getState().toggleSidebar()} />}
 			</div>
 
 			{/* Windows / Linux：系统风格的窗口按钮，贴右上角；macOS 用系统自带的红绿灯 */}
 			{!isMac && (
-				<div className="-mr-4 flex shrink-0 items-stretch self-stretch">
+				<div className="flex shrink-0 items-stretch self-stretch">
 					<WindowButton icon="minus" title="最小化" onClick={() => void window.floworkWindow.minimize()} />
 					<WindowButton icon="square" title="最大化" onClick={() => void window.floworkWindow.toggleMaximize()} />
 					<WindowButton icon="x" title="关闭" close onClick={() => void window.floworkWindow.close()} />

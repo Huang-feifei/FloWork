@@ -106,4 +106,23 @@
 	.fw-design-body { grid-template-columns: 145px minmax(0, 1fr); }
 }
 
-EOF
+
+.fw-design-notes { display: flex; flex: none; flex-direction: column; gap: 7px; border-top: 1px solid var(--color-border); background: var(--color-bg); padding: 9px 12px 10px; max-height: 220px; overflow-y: auto; }
+.fw-design-notes-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fw-design-notes-head strong { color: var(--color-fg); font-size: 12px; font-weight: 600; }
+.fw-design-notes-head span { margin-inline-start: 7px; color: var(--color-faint); font-size: 10.5px; }
+.fw-design-notes-head .fw-workbench-button { height: 26px; padding-inline: 7px; border: 0; font-size: 11px; }
+.fw-design-notes-add { display: flex; align-items: center; gap: 6px; }
+.fw-design-notes-add input { height: 30px; min-width: 0; flex: 1; font-size: 12px; }
+.fw-design-notes-add .fw-workbench-button { height: 30px; border-radius: 8px; font-size: 11.5px; }
+.fw-design-note { display: flex; align-items: flex-start; gap: 7px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-panel-2); padding: 6px 7px; color: var(--color-fg); font-size: 12px; line-height: 1.55; }
+.fw-design-note input { margin-top: 3px; accent-color: var(--color-primary); }
+.fw-design-note span { min-width: 0; flex: 1; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fw-design-note.is-resolved span { color: var(--color-faint); text-decoration: line-through; }
+.fw-design-note button { display: grid; width: 22px; height: 22px; flex: none; place-items: center; border-radius: 5px; color: var(--color-faint); }
+.fw-design-note button:hover { background: var(--color-panel-2); color: var(--color-fg); }
+
+.fw-design-nav { display: flex; flex: none; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--color-border); background: var(--color-surface-raised); }
+.fw-design-nav .fw-workbench-button { height: 26px; min-width: 26px; padding-inline: 6px; border-radius: 999px; font-size: 11px; }
+.fw-design-nav-path { flex: 1; min-width: 0; overflow: hidden; padding-inline: 4px; color: var(--color-muted); font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.fw-design-nav-device { width: auto; max-width: 122px; height: 26px; flex: none; padding-block: 0; font-size: 11px; }

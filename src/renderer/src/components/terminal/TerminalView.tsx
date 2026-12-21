@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ApprovalMode, ImageAttachment, WorkMode } from "@shared/protocol";
+import { api, errorText } from "../../api/client";
 import { projectName, useApp, waitingCount } from "../../store";
 import { Icon } from "../Icon";
 import { ApprovalPanel } from "./ApprovalPanel";
@@ -15,6 +16,7 @@ import { ModelThinkingPicker } from "./ThinkingPicker";
 import { SessionRail } from "./SessionRail";
 import { PlanBoard } from "./PlanBoard";
 import { SlashMenu, useSlashMenu } from "./SlashMenu";
+import { CapabilityPanel, PromptOptimizePanel, type PromptOptimizeState } from "./CapabilityPanel";
 import { MentionMenu, useMentionMenu, type MentionItem } from "./MentionMenu";
 import { Transcript } from "./Transcript";
 import { SubagentDock } from "./SubagentDock";
@@ -24,15 +26,14 @@ import { RightPanel, useChangedCount } from "../panels/RightPanel";
 import { displayUserText } from "@shared/skill-text";
 import "./conversation-workbench.css";
 
-function SessionHeader() {
+export function SessionHeader() {
 	const rightPanel = useApp((s) => s.rightPanel);
 	const changedCount = useChangedCount();
 	const { setView, toggleRightPanel } = useApp.getState();
 	return (
-		<header className="fw-page-heading fw-session-toolbar">
-			<div className="min-w-0 flex-1">
-				<SessionHeading />
-			</div>
+		<div className="fw-session-toolbar">
+			<SessionHeading />
+			<div className="app-drag min-w-4 flex-1 self-stretch" />
 			<div className="fw-session-actions flex shrink-0 items-center gap-2">
 				{changedCount > 0 && (
 					<button type="button" aria-label={`查看本会话的文件改动（${changedCount} 个文件）`} title={`查看本会话的文件改动（${changedCount} 个文件）`} onClick={() => setView("review")} className="fw-workbench-button fw-review-link">
@@ -41,12 +42,11 @@ function SessionHeader() {
 						<span className="fw-session-change-count">{changedCount}</span>
 					</button>
 				)}
-				<button type="button" aria-label="工具面板" aria-expanded={!!rightPanel} aria-controls={rightPanel ? "conversation-tools" : undefined} onClick={toggleRightPanel} className="fw-workbench-button fw-session-tools">
+				<button type="button" aria-label="工具面板" title="工具面板（Ctrl+Alt+B）" aria-expanded={!!rightPanel} aria-controls={rightPanel ? "conversation-tools" : undefined} onClick={toggleRightPanel} className="fw-workbench-button fw-session-tools">
 					<Icon name="panel-right" className="size-4" />
-					<span className="fw-session-tools-label">工具面板</span>
 				</button>
 			</div>
-		</header>
+		</div>
 	);
 }
 
@@ -63,22 +63,13 @@ function SessionHeading() {
 	const title = name || firstPrompt || "新会话";
 	const status = waiting > 0 ? "waiting" : running ? "running" : connecting ? "connecting" : null;
 	return (
-		<div className="min-w-0">
-			<div className="fw-session-context">
-				{project && <>
-					<Icon name={project.hostId ? "server" : "folder"} className="size-3.5" />
-					<span className="fw-session-project truncate" title={project.path}>{projectName(project)}</span>
-					<Icon name="chevron-right" className="size-3" />
-				</>}
-				<span className="shrink-0">{project?.hostId ? "运维会话" : "项目会话"}</span>
-			</div>
-			<div className="fw-session-title-line">
-				<h1 className="fw-page-title min-w-0 truncate" title={title}>{title}</h1>
-				<OpsBadge />
-				{status && <span className="fw-session-state" data-state={status} role="status">
-					<span aria-hidden="true" />{status === "waiting" ? "等待确认" : status === "running" ? "运行中" : "启动中"}
-				</span>}
-			</div>
+		<div className="fw-session-title-line">
+			<h1 className="fw-page-title min-w-0 truncate" title={title}>{title}</h1>
+			{project && <span className="fw-session-project truncate" title={project.path}>{projectName(project)}</span>}
+			<OpsBadge />
+			{status && <span className="fw-session-state" data-state={status} role="status">
+				<span aria-hidden="true" />{status === "waiting" ? "等待确认" : status === "running" ? "运行中" : "启动中"}
+			</span>}
 		</div>
 	);
 }
@@ -138,16 +129,13 @@ function OpsWelcome() {
 }
 
 function Welcome() {
-	const cwd = useApp((s) => s.cwd);
 	const models = useApp((s) => s.models);
 	const setView = useApp((s) => s.setView);
 	const isOps = useApp((s) => !!s.state?.ops);
-	const insertIntoPrompt = useApp((s) => s.insertIntoPrompt);
 	if (isOps) return <OpsWelcome />;
 	return (
 		<div className="fw-session-empty fw-session-start">
-			<div className="fw-session-eyebrow"><Icon name="sparkles" className="size-3.5" /> 新会话</div>
-			<h2>想构建些什么？</h2>
+			<h2>今天想做点什么？</h2>
 			<div className="fw-session-intro text-muted">
 				{models.length === 0 ? (
 					<>
@@ -160,21 +148,29 @@ function Welcome() {
 					"从一个想法、一段代码，或一个待解决的问题开始。"
 				)}
 			</div>
-			<div className="fw-session-starters" aria-label="任务建议">
-				{([
-					{ icon: "files", title: "理解项目", detail: "梳理结构与关键模块", prompt: "请帮我梳理当前项目的目录结构、技术栈和关键模块。" },
-					{ icon: "square-pen", title: "实现功能", detail: "把想法变成可用代码", prompt: "我想在当前项目中实现一个新功能，请先和我确认需求：" },
-					{ icon: "git-compare", title: "检查代码", detail: "发现问题与改进机会", prompt: "请检查当前项目的代码，找出潜在问题，并给出改进建议，暂时不要修改文件。" },
-				] as const).map((item) => (
-					<button key={item.title} type="button" title={item.detail} onClick={() => insertIntoPrompt(item.prompt)} className="fw-session-starter">
-						<Icon name={item.icon} className="size-3.5" />
-						<span>{item.title}</span>
-					</button>
-				))}
-			</div>
-			{cwd && <div className="fw-session-empty-path" title={cwd}><Icon name="folder" className="size-3.5 shrink-0" /><span className="truncate">{cwd}</span></div>}
 		</div>
 	);
+}
+
+function TaskSuggestions() {
+	const insert = useApp((s) => s.insertIntoPrompt);
+	return <Picker label="任务建议" compactIcon="sparkles" value="" items={[
+		{ title: "理解项目", value: "请帮我梳理当前项目的目录结构、技术栈和关键模块。" },
+		{ title: "实现功能", value: "我想在当前项目中实现一个新功能，请先和我确认需求：" },
+		{ title: "检查代码", value: "请检查当前项目的代码，找出潜在问题，并给出改进建议，暂时不要修改文件。" },
+	]} onSelect={insert} />;
+}
+
+function StartProjectPicker() {
+	const projects = useApp((s) => s.projects.projects);
+	const id = useApp((s) => s.activeProjectId);
+	const current = projects.find((item) => item.id === id);
+	if (!current) return null;
+	const local = projects.filter((item) => !item.hostId && !item.missing);
+	return <Picker label={projectName(current)} title={current.path} accessibleLabel="选择新会话项目" compactIcon="folder" shrink
+		value={current.id} searchable={local.length > 6} searchPlaceholder="搜索本地项目…"
+		items={local.map((item) => ({ title: projectName(item), value: item.id, group: item.path }))}
+		onSelect={(next) => { if (next !== id) void useApp.getState().openSessionIn(next); }} />;
 }
 
 function RunningLine() {
@@ -344,7 +340,7 @@ function QueueList() {
 	);
 }
 
-function PromptInput() {
+function PromptInput({ starter }: { starter: boolean }) {
 	const [text, setText] = useState("");
 	/** 已选好、随下一条消息发送的图片 */
 	// 待发送的图片放在 store 里：图片生成模块也会往里放
@@ -356,6 +352,10 @@ function PromptInput() {
 	const pushNotice = useApp((s) => s.pushNotice);
 	const { sendPrompt, abort } = useApp.getState();
 	const ref = useRef<HTMLTextAreaElement>(null);
+	const [capabilityOpen, setCapabilityOpen] = useState(false);
+	const optimizeSeq = useRef(0);
+	const [optimize, setOptimize] = useState<PromptOptimizeState>({ open: false, loading: false, original: "", result: "", error: "" });
+	const currentState = useApp((s) => s.state);
 	const draft = useApp((s) => s.draft);
 	const draftAppliedSeq = useApp((s) => s.draftAppliedSeq);
 
@@ -390,7 +390,38 @@ function PromptInput() {
 	const menu = useSlashMenu(text);
 	const pickCommand = (name: string) => {
 		setText(`/${name} `);
+		setCapabilityOpen(false);
 		ref.current?.focus();
+	};
+
+	const closeOptimize = () => {
+		optimizeSeq.current += 1;
+		setOptimize((current) => ({ ...current, open: false, loading: false }));
+	};
+
+	const startOptimize = async () => {
+		const original = text.trim();
+		const model = useApp.getState().state?.model;
+		if (!original || !model || optimize.loading) return;
+		const seq = ++optimizeSeq.current;
+		setCapabilityOpen(false);
+		setOptimize({ open: true, loading: true, original, result: "", error: "" });
+		try {
+			const result = await api.optimizePrompt(model.provider, model.id, original);
+			if (seq !== optimizeSeq.current) return;
+			setOptimize((current) => ({ ...current, loading: false, result: result.prompt }));
+		} catch (error) {
+			if (seq !== optimizeSeq.current) return;
+			setOptimize((current) => ({ ...current, loading: false, error: errorText(error) }));
+		}
+	};
+
+	const adoptOptimize = () => {
+		const value = optimize.result.trim();
+		if (!value) return;
+		setText(value);
+		closeOptimize();
+		requestAnimationFrame(() => ref.current?.focus());
 	};
 
 	const [cursor, setCursor] = useState(0);
@@ -452,6 +483,7 @@ function PromptInput() {
 
 	const submit = (behavior?: "steer" | "followUp") => {
 		if (!ready) return;
+		setCapabilityOpen(false);
 		if (!text.trim() && images.length === 0) return;
 		void sendPrompt(text, images, behavior);
 		setText("");
@@ -461,6 +493,8 @@ function PromptInput() {
 	return (
 		<div className="fw-composer relative">
 			<SlashMenu menu={menu} onPick={(c) => pickCommand(c.name)} />
+			{capabilityOpen && <CapabilityPanel onPick={(command) => pickCommand(command.name)} onClose={() => setCapabilityOpen(false)} />}
+			{optimize.open && <PromptOptimizePanel state={optimize} onResult={(result) => setOptimize((current) => ({ ...current, result }))} onAdopt={adoptOptimize} onClose={closeOptimize} />}
 			<MentionMenu menu={mentionMenu} onPick={pickMention} />
 			{images.length > 0 && (
 				<div className="flex flex-wrap gap-2 px-5 pt-4 pb-1">
@@ -550,6 +584,7 @@ function PromptInput() {
 				/>
 			</div>
 			<ComposerToolbar
+				starter={starter}
 				canMention={ready}
 				onMention={() => {
 					const field = ref.current;
@@ -564,21 +599,25 @@ function PromptInput() {
 				}}
 				canSend={ready && (text.trim().length > 0 || images.length > 0)}
 				onSend={() => submit()}
+				capabilityOpen={capabilityOpen}
+				onCapability={() => { setCapabilityOpen((open) => !open); }}
+				canOptimize={ready && !isRunning && !!text.trim() && !!currentState?.model}
+				optimizing={optimize.loading}
+				onOptimize={() => void startOptimize()}
 			/>
 		</div>
 	);
 }
 
-/** 输入框底部：审批模式、思考等级、模型，以及发送 / 中断按钮 */
-function ComposerToolbar({ canSend, onSend, canMention, onMention }: { canSend: boolean; onSend: () => void; canMention: boolean; onMention: () => void }) {
+/** 空会话的选项放在输入卡片上方；进入会话后复用同一组权限和模式开关。 */
+function SessionOptions({ starter = false }: { starter?: boolean }) {
 	const state = useApp((s) => s.state);
-	const models = useApp((s) => s.models);
 	const isRunning = useApp((s) => s.isRunning);
 	const approvalMode = useApp((s) => s.approvalMode);
 	const isOps = useApp((s) => !!s.state?.ops);
 	const waiting = useApp((s) => waitingCount(s));
 	const workMode = state?.workMode ?? "execute";
-	const { setModel, setThinkingLevel, loadModels, setApprovalMode, setWorkMode, abort } = useApp.getState();
+	const { setApprovalMode, setWorkMode } = useApp.getState();
 	/** 审批选项：ops 会话用运维语汇，普通会话用工具语汇（文案与原 select 一致） */
 	const approvalItems: { value: ApprovalMode; title: string }[] = isOps
 		? [
@@ -596,38 +635,55 @@ function ComposerToolbar({ canSend, onSend, canMention, onMention }: { canSend: 
 	const approvalShort = workMode === "plan" ? "只读" : ({ ask_writes: "按需审批", ask_all: "逐项审批", auto: "自动审批" })[approvalMode];
 
 	return (
+		<>
+			<Picker
+				label={workMode === "plan" ? "计划模式" : "执行模式"}
+				accessibleLabel={workMode === "plan" ? "计划模式（只读）" : "执行模式"}
+				compactIcon="list-checks"
+				title={isRunning || waiting > 0 ? "请先结束或中断当前运行，再切换模式" : "计划模式先讨论并确认方案，执行模式允许实施"}
+				items={[
+					{ value: "plan", title: "计划模式：只读分析，提问并确认方案" },
+					{ value: "execute", title: "执行模式：允许修改和运行命令" },
+				]}
+				value={workMode}
+				tone={workMode === "plan" ? "warn" : "muted"}
+				disabled={!state || isRunning || waiting > 0}
+				onSelect={(next) => void setWorkMode(next as WorkMode)}
+			/>
+			{starter && <StartProjectPicker />}
+			<Picker
+				label={approvalShort}
+				accessibleLabel={approvalName}
+				compactIcon="shield-alert"
+				title={approvalName}
+				items={approvalItems}
+				value={approvalMode}
+				tone={approvalMode === "auto" ? "warn" : "muted"}
+				disabled={workMode === "plan"}
+				onSelect={(next) => void setApprovalMode(next as ApprovalMode)}
+			/>
+		</>
+	);
+}
+
+function ComposerToolbar({ starter, canSend, onSend, canMention, onMention, capabilityOpen, onCapability, canOptimize, optimizing, onOptimize }: { starter: boolean; canSend: boolean; onSend: () => void; canMention: boolean; onMention: () => void; capabilityOpen: boolean; onCapability: () => void; canOptimize: boolean; optimizing: boolean; onOptimize: () => void }) {
+	const state = useApp((s) => s.state);
+	const models = useApp((s) => s.models);
+	const isRunning = useApp((s) => s.isRunning);
+	const { setModel, setThinkingLevel, loadModels, abort } = useApp.getState();
+	return (
 		<div className="fw-composer-tools">
 			<div className="fw-composer-options">
 				<button type="button" title="引用项目文件或技能" disabled={!canMention} onClick={onMention} className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-40">
 					<Icon name="at-sign" className="size-4" />
 				</button>
-				<Picker
-					label={workMode === "plan" ? "计划模式" : "执行模式"}
-					accessibleLabel={workMode === "plan" ? "计划模式（只读）" : "执行模式"}
-					compactIcon="list-checks"
-					title={isRunning || waiting > 0 ? "请先结束或中断当前运行，再切换模式" : "计划模式先讨论并确认方案，执行模式允许实施"}
-					items={[
-						{ value: "plan", title: "计划模式：只读分析，提问并确认方案" },
-						{ value: "execute", title: "执行模式：允许修改和运行命令" },
-					]}
-					value={workMode}
-					tone={workMode === "plan" ? "warn" : "muted"}
-					disabled={!state || isRunning || waiting > 0}
-					onSelect={(next) => void setWorkMode(next as WorkMode)}
-				/>
-				<Picker
-					label={approvalShort}
-					accessibleLabel={approvalName}
-					compactIcon="shield-alert"
-					title={approvalName}
-					items={approvalItems}
-					value={approvalMode}
-					tone={approvalMode === "auto" ? "warn" : "muted"}
-					disabled={workMode === "plan"}
-					onSelect={(next) => void setApprovalMode(next as ApprovalMode)}
-				/>
+				<button type="button" title="能力面板：技能、模板与扩展" aria-label="输入框能力" aria-expanded={capabilityOpen} disabled={!canMention} onClick={onCapability} className={`fw-capability-trigger ${capabilityOpen ? "is-open" : ""}`}>
+					<Icon name="plus" className="size-4" /><span>能力</span>
+				</button>
+				{starter ? <TaskSuggestions /> : <SessionOptions />}
 			</div>
 			<div className="fw-composer-actions">
+				<button type="button" title="使用当前模型优化提示词（不会自动发送）" aria-label="优化提示词" disabled={!canOptimize || optimizing} onClick={onOptimize} className="fw-composer-optimize"><Icon name="sparkles" className="size-4" /><span>{optimizing ? "优化中…" : "优化"}</span></button>
 				{state && <ModelThinkingPicker key={state.sessionId} state={state} models={models} onModel={setModel} onThinking={setThinkingLevel} onRefresh={loadModels} />}
 				{isRunning && !canSend ? (
 					<button
@@ -762,7 +818,6 @@ export function TerminalView() {
 
 	return (
 		<div className="fw-session-workbench flex min-h-0 flex-1 flex-col">
-			<SessionHeader />
 			<div className="flex min-h-0 flex-1">
 				<div className="fw-conversation relative flex min-h-0 min-w-0 flex-1 flex-col" data-session-starter={starter || undefined}>
 					{starter && <div className="fw-session-texture" aria-hidden="true" />}
@@ -797,7 +852,8 @@ export function TerminalView() {
 							<DecisionDock />
 							<QueueList />
 							<SubagentDock key={handleId} />
-							<PromptInput />
+							{starter && <div className="fw-start-options"><SessionOptions starter /></div>}
+							<PromptInput starter={starter} />
 							<div className="fw-composer-hints"><span>用 <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 使用命令</span><span><kbd>Enter</kbd> 发送 · <kbd>Shift Enter</kbd> 换行</span></div>
 							<ExtWidgets placement="belowEditor" />
 						</div>

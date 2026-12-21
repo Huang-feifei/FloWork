@@ -20,7 +20,7 @@ import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
 import type { DatabaseBrowseParams, DatabaseInput, DatabaseQueryParams } from "@shared/database";
-import { applyDesignSystem, createDesignDocument, designProjectRoot, getDesignSystemState, listDesignDocuments, readDesignDocument, readDesignFrameTarget, readDesignThumbnail, restoreDesignSystemBackup } from "./design-documents";
+import { addDesignAnnotation, applyDesignSystem, createDesignDocument, designProjectRoot, exportDesignArchive, getDesignSystemState, importDesignArchive, listDesignAnnotations, listDesignDocuments, listDesignVersions, readDesignDocument, readDesignFrameTarget, readDesignThumbnail, removeDesignAnnotation, restoreDesignSystemBackup, restoreDesignVersion, saveDesignVersion, updateDesignAnnotation } from "./design-documents";
 import { HostMonitorScheduler } from "./host-monitor-scheduler";
 import { REMOTE_MONITOR_HOST_LIMIT } from "@shared/remote-monitor";
 import { PortForwardManager } from "./port-forward";
@@ -29,7 +29,7 @@ import { SftpTransferManager } from "./sftp-transfer";
 import { TerminalExtrasManager } from "./terminal-extras";
 import { clearImages, generateImages, listImageModels, listImages, readImage, removeImage } from "./image-gen";
 import { mkdir, writeFile } from "node:fs/promises";
-import { dirname, posix } from "node:path";
+import { dirname, join, posix } from "node:path";
 import { acceptHostKey, inspectHostKey } from "./host-key";
 import { OpsPathMap } from "./ops-paths";
 import { HostStore, type SecretCodec } from "./hosts";
@@ -40,6 +40,17 @@ import { ProjectMemoryStore } from "./project-memory";
 import * as remoteFs from "./remote-fs";
 import { probeHost, sshBinary, sshRun } from "./ssh";
 import { ProjectServiceManager } from "./project-services";
+import { BrowserUseRuntime } from "./browser-use";
+import { GitService } from "./git";
+import { listCheckpoints, restoreCheckpoint } from "./checkpoints";
+import { KnowledgeStore } from "./knowledge";
+import { AgentCenterStore } from "./agents";
+import { TeamStore } from "./teams";
+import { AutomationManager } from "./automation";
+import { RemoteAccessManager } from "./remote-access";
+import { GithubService } from "./github";
+import { ReleaseService } from "./release";
+import type { RemoteInputEvent, RemoteScreenFrame } from "@shared/remote";
 import { validateProjectServiceCommand } from "../worker/project-service-command";
 import { TerminalManager } from "./terminal";
 import {
@@ -75,6 +86,15 @@ export interface BackendHost {
 	openTerminal?: (absDir: string) => void;
 	/** 系统原生文件选择对话框（挑选 SSH 私钥） */
 	pickFile?: () => Promise<string | null>;
+	/** 远程访问静态页面目录（打包后位于 app.asar/resources/remote-pwa）。 */
+	remoteStaticDir?: string;
+	/** 桌面版远程画面与键鼠输入；测试或非 Windows 环境可不提供。 */
+	remoteDesktop?: {
+		supported: boolean;
+		captureScreen: () => Promise<RemoteScreenFrame>;
+		injectInput: (event: RemoteInputEvent) => Promise<void>;
+		dispose: () => void;
+	};
 	/** SFTP 上传的本地来源由系统对话框选定。 */
 	pickTransferFile?: () => Promise<string | null>;
 	/** SQLite 文件选择，与 SSH 私钥过滤器分开。 */
@@ -108,13 +128,50 @@ export class Backend {
 	private readonly opsHandles = new Set<string>();
 	/** 本地预览服务：把项目根以只读 HTTP 暴露给内置浏览器 */
 	private readonly preview = new PreviewServer();
+	private readonly browserUse = new BrowserUseRuntime();
+	private readonly git: GitService;
+	private readonly knowledge: KnowledgeStore;
+	private readonly agents: AgentCenterStore;
+	private readonly teams: TeamStore;
+	private readonly automation: AutomationManager;
+	private readonly remote: RemoteAccessManager;
+	private readonly github: GithubService;
+	private readonly release: ReleaseService;
 	private readonly projectServices = new ProjectServiceManager((projectId) => this.push({ type: "project_services_changed", projectId }));
 	private readonly removingProjects = new Set<string>();
 
 	constructor(private readonly host: BackendHost) {
 		this.hosts = new HostStore(undefined, host.secrets);
 		this.databases = new DatabaseManager(this.hosts, host.secrets);
+		this.git = new GitService((id) => this.projects.findById(id));
+		this.knowledge = new KnowledgeStore((id) => this.projects.findById(id));
+		this.agents = new AgentCenterStore((id) => this.projects.findById(id));
+		this.teams = new TeamStore();
 		this.workers = new WorkerManager(host.spawnWorker, (event) => this.push({ type: "auth", event }));
+		this.automation = new AutomationManager({
+			lookupProject: async (id) => {
+				const project = await this.projects.findById(id);
+				return project ? { id: project.id, name: project.name ?? project.path, path: project.path, hostId: project.hostId, missing: project.missing } : undefined;
+			},
+			workers: this.workers,
+			changed: () => this.push({ type: "automation_changed" }),
+			notice: (level, text) => this.push({ type: "automation_notice", level, text }),
+		});
+		this.github = new GithubService((id) => this.projects.findById(id), host.secrets);
+		this.release = new ReleaseService((id) => this.projects.findById(id), this.github);
+		this.remote = new RemoteAccessManager({
+			version: host.version,
+			staticDir: host.remoteStaticDir ?? join(import.meta.dirname, "../../resources/remote-pwa"),
+			projects: async () => (await this.projects.get()).projects.filter((project) => !project.hostId && !project.missing).map((project) => ({ id: project.id, name: project.name ?? project.path, path: project.path })),
+			openSessions: async () => this.workers.openSessionStates(),
+			dispatch: (method, params, clientId) => this.handle(method as BackendMethod, params as never, clientId),
+			push: (listener) => this.onPush(listener),
+			releaseClient: (clientId) => this.releaseClient(clientId),
+			changed: () => this.push({ type: "remote_changed" }),
+			desktopSupported: !!host.remoteDesktop?.supported,
+			captureScreen: host.remoteDesktop ? () => host.remoteDesktop!.captureScreen() : undefined,
+			injectInput: host.remoteDesktop ? (event) => host.remoteDesktop!.injectInput(event) : undefined,
+		});
 		this.monitor = new HostMonitorScheduler((id) => this.hosts.require(id));
 		this.transfers = new SftpTransferManager({ resolveHost: (id) => this.hosts.require(id) });
 		this.forwards = new PortForwardManager(this.hosts);
@@ -182,6 +239,10 @@ export class Backend {
 
 	private async dispatch(method: BackendMethod, rawParams: unknown, clientId: string): Promise<unknown> {
 		switch (method) {
+			case "browserUse.runtime": {
+				const params = rawParams as BackendMethods["browserUse.runtime"]["params"];
+				return this.browserUse.request(params?.action);
+			}
 			case "app.info":
 				return {
 					version: this.host.version,
@@ -254,6 +315,187 @@ export class Backend {
 			}
 			case "projects.discover":
 				return this.discoverProjects();
+			case "release.inspect": return this.release.inspect((rawParams as { projectId: string }).projectId);
+			case "release.bump": {
+				const params = rawParams as BackendMethods["release.bump"]["params"];
+				return this.release.bump(params.projectId, params.version, params.notes ?? "");
+			}
+			case "release.start": {
+				const params = rawParams as BackendMethods["release.start"]["params"];
+				return this.release.start(params.input);
+			}
+			case "release.status": return this.release.status((rawParams as { projectId: string }).projectId);
+			case "github.status": return this.github.status((rawParams as { projectId: string }).projectId);
+			case "github.saveToken": {
+				const params = rawParams as BackendMethods["github.saveToken"]["params"];
+				return this.github.saveToken(params.projectId, params.token);
+			}
+			case "github.clearToken": return this.github.clearToken();
+			case "github.issues": {
+				const params = rawParams as BackendMethods["github.issues"]["params"];
+				return this.github.issues(params.projectId, params.state);
+			}
+			case "github.issue": {
+				const params = rawParams as BackendMethods["github.issue"]["params"];
+				return this.github.issue(params.projectId, params.number);
+			}
+			case "github.pulls": {
+				const params = rawParams as BackendMethods["github.pulls"]["params"];
+				return this.github.pulls(params.projectId, params.state);
+			}
+			case "github.pull": {
+				const params = rawParams as BackendMethods["github.pull"]["params"];
+				return this.github.pull(params.projectId, params.number);
+			}
+			case "github.comment": {
+				const params = rawParams as BackendMethods["github.comment"]["params"];
+				return this.github.comment(params.projectId, params.number, params.body);
+			}
+			case "github.updateIssue": {
+				const params = rawParams as BackendMethods["github.updateIssue"]["params"];
+				return this.github.updateIssue(params.projectId, params.number, params.state);
+			}
+			case "github.addLabels": {
+				const params = rawParams as BackendMethods["github.addLabels"]["params"];
+				return this.github.addLabels(params.projectId, params.number, params.labels);
+			}
+			case "github.reviewPull": {
+				const params = rawParams as BackendMethods["github.reviewPull"]["params"];
+				return this.github.reviewPull(params.projectId, params.number, params.event, params.body);
+			}
+			case "github.mergePull": {
+				const params = rawParams as BackendMethods["github.mergePull"]["params"];
+				return this.github.mergePull(params.projectId, params.number, params.method);
+			}
+			case "remote.status": return this.remote.status();
+			case "remote.enable": {
+				const params = rawParams as BackendMethods["remote.enable"]["params"];
+				return this.remote.enable(params.enabled, params.port);
+			}
+			case "remote.pairing.refresh": return this.remote.refreshPairing();
+			case "remote.device.update": {
+				const params = rawParams as BackendMethods["remote.device.update"]["params"];
+				return this.remote.updateDevice(params.id, { name: params.name, allowDesktop: params.allowDesktop });
+			}
+			case "remote.device.remove": return this.remote.removeDevice((rawParams as BackendMethods["remote.device.remove"]["params"]).id);
+			case "remote.relay.configure": {
+				const params = rawParams as BackendMethods["remote.relay.configure"]["params"];
+				return this.remote.configureRelay(params.enabled, params.url);
+			}
+			case "automation.state": return this.automation.stateSnapshot();
+			case "automation.saveSchedule": {
+				const params = rawParams as BackendMethods["automation.saveSchedule"]["params"];
+				return this.automation.saveSchedule(params.id, params.input);
+			}
+			case "automation.removeSchedule": return this.automation.removeSchedule((rawParams as BackendMethods["automation.removeSchedule"]["params"]).id);
+			case "automation.runSchedule": return this.automation.runSchedule((rawParams as BackendMethods["automation.runSchedule"]["params"]).id);
+			case "automation.saveBatch": {
+				const params = rawParams as BackendMethods["automation.saveBatch"]["params"];
+				return this.automation.saveBatch(params.id, params.input);
+			}
+			case "automation.removeBatch": return this.automation.removeBatch((rawParams as BackendMethods["automation.removeBatch"]["params"]).id);
+			case "automation.startBatch": return this.automation.startBatch((rawParams as BackendMethods["automation.startBatch"]["params"]).id);
+			case "automation.cancelBatchRun": return this.automation.cancelBatchRun((rawParams as BackendMethods["automation.cancelBatchRun"]["params"]).runId);
+			case "automation.clearRuns": return this.automation.clearRuns((rawParams as BackendMethods["automation.clearRuns"]["params"]).kind);
+			case "teams.list": return this.teams.list();
+			case "teams.save": {
+				const params = rawParams as BackendMethods["teams.save"]["params"];
+				return this.teams.save(params.id, params.input);
+			}
+			case "teams.remove": return this.teams.remove((rawParams as BackendMethods["teams.remove"]["params"]).id);
+			case "agents.list": return this.agents.list((rawParams as { projectId?: string } | undefined)?.projectId);
+			case "agents.create": {
+				const params = rawParams as BackendMethods["agents.create"]["params"];
+				return this.agents.create(params.projectId, params.source, params.input);
+			}
+			case "agents.update": {
+				const params = rawParams as BackendMethods["agents.update"]["params"];
+				return this.agents.update(params.projectId, params.source, params.id, params.input);
+			}
+			case "agents.remove": {
+				const params = rawParams as BackendMethods["agents.remove"]["params"];
+				return this.agents.remove(params.projectId, params.source, params.id);
+			}
+			case "knowledge.list": return this.knowledge.list((rawParams as { projectId: string }).projectId);
+			case "knowledge.read": {
+				const params = rawParams as BackendMethods["knowledge.read"]["params"];
+				return this.knowledge.read(params.projectId, params.name);
+			}
+			case "knowledge.create": {
+				const params = rawParams as BackendMethods["knowledge.create"]["params"];
+				return this.knowledge.create(params.projectId, params.name, params.content ?? "");
+			}
+			case "knowledge.save": {
+				const params = rawParams as BackendMethods["knowledge.save"]["params"];
+				return this.knowledge.save(params.projectId, params.name, params.content);
+			}
+			case "knowledge.remove": {
+				const params = rawParams as BackendMethods["knowledge.remove"]["params"];
+				return this.knowledge.remove(params.projectId, params.name);
+			}
+			case "knowledge.search": {
+				const params = rawParams as BackendMethods["knowledge.search"]["params"];
+				return this.knowledge.search(params.projectId, params.query, params.limit);
+			}
+			case "checkpoints.list": {
+				const params = rawParams as BackendMethods["checkpoints.list"]["params"];
+				return listCheckpoints(params.sessionId);
+			}
+			case "checkpoints.restore": {
+				const params = rawParams as BackendMethods["checkpoints.restore"]["params"];
+				const project = await this.projects.findById(params.projectId);
+				if (!project) throw new Error("未找到项目。");
+				if (project.hostId) throw new Error("检查点仅支持本地项目。");
+				if (project.missing) throw new Error("项目目录不存在。");
+				return restoreCheckpoint(params.sessionId, params.checkpointId, project.path);
+			}
+			case "git.status": return this.git.status((rawParams as { projectId: string }).projectId);
+			case "git.log": {
+				const params = rawParams as BackendMethods["git.log"]["params"];
+				return this.git.log(params.projectId, params.limit);
+			}
+			case "git.diff": return this.git.diff((rawParams as { projectId: string }).projectId, rawParams as { path?: string; staged?: boolean; commit?: string });
+			case "git.stage": {
+				const params = rawParams as BackendMethods["git.stage"]["params"];
+				return this.git.stage(params.projectId, params.paths);
+			}
+			case "git.unstage": {
+				const params = rawParams as BackendMethods["git.unstage"]["params"];
+				return this.git.unstage(params.projectId, params.paths);
+			}
+			case "git.discard": {
+				const params = rawParams as BackendMethods["git.discard"]["params"];
+				return this.git.discard(params.projectId, params.paths);
+			}
+			case "git.commit": {
+				const params = rawParams as BackendMethods["git.commit"]["params"];
+				return this.git.commit(params.projectId, params.message);
+			}
+			case "git.checkout": {
+				const params = rawParams as BackendMethods["git.checkout"]["params"];
+				return this.git.checkout(params.projectId, params.branch);
+			}
+			case "git.fetch": return this.git.remote((rawParams as { projectId: string }).projectId, "fetch");
+			case "git.pull": return this.git.remote((rawParams as { projectId: string }).projectId, "pull");
+			case "git.push": return this.git.remote((rawParams as { projectId: string }).projectId, "push");
+			case "git.worktrees": return this.git.worktrees((rawParams as { projectId: string }).projectId);
+			case "git.worktreeCreate": {
+				const params = rawParams as BackendMethods["git.worktreeCreate"]["params"];
+				const worktree = await this.git.worktreeCreate(params.projectId, params.branch);
+				const existing = await this.projects.findByPath(worktree.path);
+				if (!existing) {
+					await this.projects.add([worktree.path]);
+					this.projectsChanged(await this.projects.get());
+				}
+				return worktree;
+			}
+			case "git.worktreeRemove": {
+				const params = rawParams as BackendMethods["git.worktreeRemove"]["params"];
+				const worktrees = await this.git.worktreeRemove(params.projectId, params.path, params.force === true);
+				const existing = await this.projects.findByPath(params.path);
+				if (existing && !existing.hostId) this.projectsChanged(await this.projects.remove(existing.id));
+				return worktrees;
+			}
 			case "workspace.list": {
 				const params = rawParams as BackendMethods["workspace.list"]["params"];
 				const host = await this.hostOf(params.root);
@@ -367,6 +609,42 @@ export class Backend {
 			case "design.restoreBackup": {
 				const params = (rawParams ?? {}) as BackendMethods["design.restoreBackup"]["params"];
 				return restoreDesignSystemBackup(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.versions.list": {
+				const params = rawParams as BackendMethods["design.versions.list"]["params"];
+				return listDesignVersions(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.versions.save": {
+				const params = rawParams as BackendMethods["design.versions.save"]["params"];
+				return saveDesignVersion(await designProjectRoot(this.projects, params.projectId), params.name, params.label);
+			}
+			case "design.versions.restore": {
+				const params = rawParams as BackendMethods["design.versions.restore"]["params"];
+				return restoreDesignVersion(await designProjectRoot(this.projects, params.projectId), params.name, params.id);
+			}
+			case "design.annotations.list": {
+				const params = rawParams as BackendMethods["design.annotations.list"]["params"];
+				return listDesignAnnotations(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.annotations.add": {
+				const params = rawParams as BackendMethods["design.annotations.add"]["params"];
+				return addDesignAnnotation(await designProjectRoot(this.projects, params.projectId), params.name, params.input);
+			}
+			case "design.annotations.update": {
+				const params = rawParams as BackendMethods["design.annotations.update"]["params"];
+				return updateDesignAnnotation(await designProjectRoot(this.projects, params.projectId), params.name, params.id, params.patch);
+			}
+			case "design.annotations.remove": {
+				const params = rawParams as BackendMethods["design.annotations.remove"]["params"];
+				return removeDesignAnnotation(await designProjectRoot(this.projects, params.projectId), params.name, params.id);
+			}
+			case "design.export": {
+				const params = rawParams as BackendMethods["design.export"]["params"];
+				return exportDesignArchive(await designProjectRoot(this.projects, params.projectId), params.name);
+			}
+			case "design.import": {
+				const params = rawParams as BackendMethods["design.import"]["params"];
+				return importDesignArchive(await designProjectRoot(this.projects, params.projectId), params.name, params.dataBase64);
 			}
 			case "design.target": {
 				const params = (rawParams ?? {}) as BackendMethods["design.target"]["params"];
@@ -783,6 +1061,9 @@ export class Backend {
 		this.monitor.dispose();
 		this.terminals.closeAll();
 		this.preview.closeAll();
+		this.automation.dispose();
+		this.remote.dispose();
+		this.host.remoteDesktop?.dispose();
 		await Promise.all([this.projectServices.shutdown(), this.workers.shutdownAll(), this.terminalExtras.dispose(), this.transfers.dispose(), this.forwards.dispose()]);
 	}
 }

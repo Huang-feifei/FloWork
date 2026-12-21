@@ -583,6 +583,11 @@ export class WorkerManager {
 		}
 	}
 
+	/** 只读列出当前打开的会话，供远程控制台发现正在运行的桌面会话。 */
+	openSessionStates(): Array<{ handleId: string; state: SessionState }> {
+		return [...this.sessions.entries()].map(([handleId, owner]) => ({ handleId, state: owner.state }));
+	}
+
 	async sendToSession(handleId: string, command: SessionCommand): Promise<unknown> {
 		if (INTERACTION_COMMANDS.has(command.type)) return this.send(this.owner(handleId), command);
 		if (IDENTITY_COMMANDS.has(command.type) || command.type === "set_session_name") {

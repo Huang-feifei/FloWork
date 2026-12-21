@@ -169,6 +169,56 @@ app.whenReady().then(async () => {
 	await writeFile(home, 'export default function repaired(){ return <h1>已修复</h1>; }', 'utf8');
 	await run(`window.__floworkStore.getState().refreshFiles()`);
 	await until(() => guestReady("已修复"), "AI 修改后的文件刷新没有恢复预览");
+	// Interaction mode: click-through routing, device presets, toolbar navigation and lock toggle.
+	await writeFile(home, `import { Link, useLocation } from "react-router";
+export default function Scene() {
+	const location = useLocation();
+	return <div><h1>交互测试</h1><span id="path">{location.pathname}</span><Link id="go" to="/detail">打开详情</Link><button id="count" onClick={() => { const el = document.getElementById('count'); if (el) el.textContent = String(Number(el.textContent) + 1); }}>0</button></div>;
+}
+`, 'utf8');
+	const interactive = await until(() => guestReady("交互测试"), "交互测试源码没有编译预览");
+	const interactiveView = await until(() => win?.contentView.children.find((view): view is WebContentsView => view instanceof WebContentsView && view.webContents === interactive && view.getVisible()), "交互测试找不到可见预览视图");
+	await until(() => run<boolean>(`document.querySelector('[aria-label="交互模式"]')?.getAttribute('aria-pressed') === 'true'`), "交互模式默认应开启");
+	const setSelect = async (label: string, value: string) => run(`(() => {
+		const el = document.querySelector('select[aria-label=${JSON.stringify(label)}]');
+		if (!el) throw new Error('找不到下拉框：${label}');
+		Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(el, ${JSON.stringify(value)});
+		el.dispatchEvent(new Event('change', { bubbles: true }));
+	})()`);
+	const presetFit = interactiveView.getBounds();
+	await setSelect("设备预设", "phone");
+	await until(() => { const b = interactiveView.getBounds(); return b.height > b.width * 1.2; }, "手机设备预设未改变预览视口比例");
+	await setSelect("设备预设", "fit");
+	await until(() => { const b = interactiveView.getBounds(); return Math.abs(b.width / b.height - presetFit.width / presetFit.height) < 0.04; }, "恢复适应画框未恢复预览比例");
+	const clickGuestLink = async () => {
+		const center = await interactive.executeJavaScript(`(() => { const r = document.getElementById('go').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`) as { x: number; y: number };
+		const zoom = interactive.getZoomFactor();
+		const point = { x: Math.max(1, Math.round(center.x * zoom)), y: Math.max(1, Math.round(center.y * zoom)) };
+		interactive.sendInputEvent({ ...point, type: "mouseDown", button: "left", clickCount: 1 });
+		interactive.sendInputEvent({ ...point, type: "mouseUp", button: "left", clickCount: 1 });
+	};
+	await click("交互模式");
+	await until(() => run<boolean>(`document.querySelector('[aria-label="交互模式"]')?.getAttribute('aria-pressed') === 'false'`), "交互模式未关闭");
+	await clickGuestLink();
+	await pause(180);
+	assert.equal(await interactive.executeJavaScript(`document.getElementById('path')?.textContent`), "/", "关闭交互模式后点击不应跳转");
+	await click("交互模式");
+	await until(() => run<boolean>(`document.querySelector('[aria-label="交互模式"]')?.getAttribute('aria-pressed') === 'true'`), "交互模式未重新开启");
+	await clickGuestLink();
+	await until(() => interactive.executeJavaScript(`document.getElementById('path')?.textContent === '/detail'`), "交互模式点击 Link 未跳转到 /detail");
+	await until(() => run<boolean>(`document.querySelector('button[aria-label="后退"]')?.disabled === false`), "跳转后后退按钮未启用");
+	await click("后退");
+	await until(() => interactive.executeJavaScript(`document.getElementById('path')?.textContent === '/'`), "后退未回到首页路由");
+	await click("前进");
+	await until(() => interactive.executeJavaScript(`document.getElementById('path')?.textContent === '/detail'`), "前进未回到 /detail");
+	await click("回到首页");
+	await until(() => interactive.executeJavaScript(`document.getElementById('path')?.textContent === '/'`), "回到首页按钮未恢复首页路由");
+	await clickGuestLink();
+	await until(() => interactive.executeJavaScript(`document.getElementById('path')?.textContent === '/detail'`), "首页跳转失败");
+	await interactive.executeJavaScript(`window.__beforeReload = 1`);
+	await click("刷新预览");
+	await until(() => interactive.executeJavaScript(`typeof window.__beforeReload === "undefined" && document.getElementById('path')?.textContent === '/detail'`), "刷新后未保留当前路由");
+	console.log("✓ 设计交互模式：点击跳转、后退/前进/首页/刷新与设备预设");
 	await click("关闭实时预览");
 	await until(() => guests().length === 0, "关闭预览后访客未释放");
 	await run(`window.__floworkStore.getState().openSessionIn(${JSON.stringify(rendererProjectId)})`);

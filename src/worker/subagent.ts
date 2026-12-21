@@ -18,6 +18,7 @@ import { Type } from "typebox";
 import { DEFAULT_SUBAGENT_SETTINGS, normalizeSubagentSettings, type SubagentSettings } from "@shared/subagent-settings";
 import { getProjectTrust } from "./trust";
 import { discoverAgents } from "./subagent/discovery";
+import { loadTeams } from "./subagent/teams";
 import { SubagentBatch, SubagentControls } from "./subagent/control";
 import { errorText, usageZero } from "./subagent/format";
 import {
@@ -60,6 +61,7 @@ const SubagentParams = Type.Object({
 	chain: Type.Optional(Type.Array(ChainItem, { description: "chain 模式的步骤列表，按顺序执行" })),
 	agentScope: Type.Optional(AgentScopeSchema),
 	cwd: Type.Optional(Type.String({ description: "single 模式 agent 的工作目录" })),
+	team: Type.Optional(Type.String({ description: "团队名称；提供后并行运行团队成员，需要同时提供 task" })),
 });
 
 export function createSubagentExtension(
@@ -77,6 +79,7 @@ export function createSubagentExtension(
 			description: [
 				"把任务委派给拥有独立上下文窗口的专用子代理。",
 				`模式：single（agent + task）、parallel（tasks 数组，最多 ${config.maxTasks} 个、并发 ${config.maxConcurrency} 个）、chain（按顺序执行，可用 {previous} 引用上一步输出）。`,
+				`团队模式：team + task，读取智能体中心保存的团队并并行运行全部成员。`,
 				`用户级 agent 位于 ${join(getAgentDir(), "agents")}，项目级 agent 位于 .pi/agents。默认 agentScope 为 "both"。`,
 				"子代理内部的普通工具调用不会再逐个请求审批；本工具本身只请求一次审批。数据库 / SSH 连接属于例外，执行前仍会请求确认。",
 			].join(" "),
@@ -100,9 +103,10 @@ export function createSubagentExtension(
 
 				const hasChain = (params.chain?.length ?? 0) > 0;
 				const hasTasks = (params.tasks?.length ?? 0) > 0;
+				const hasTeam = Boolean(params.team && params.task);
 				const hasSingle = Boolean(params.agent && params.task);
-				const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasSingle);
-				const fallbackMode: SubagentDetails["mode"] = hasChain ? "chain" : hasTasks ? "parallel" : "single";
+				const modeCount = Number(hasChain) + Number(hasTasks) + Number(hasTeam) + Number(hasSingle);
+				const fallbackMode: SubagentDetails["mode"] = hasChain ? "chain" : (hasTasks || hasTeam) ? "parallel" : "single";
 				const available = agents.map((agent) => `${agent.name}（${agent.source}）`).join("、") || "无";
 				if (modeCount !== 1) {
 					return {
@@ -111,6 +115,23 @@ export function createSubagentExtension(
 						isError: true,
 					};
 				}
+				const runtimeTeams = hasTeam ? loadTeams() : [];
+				const team = hasTeam ? runtimeTeams.find((item) => item.name === params.team) : undefined;
+				if (hasTeam && !team) {
+					const names = runtimeTeams.map((item) => item.name).join("、") || "无";
+					return {
+						content: [{ type: "text", text: `找不到团队「${params.team}」。可用团队：${names}` }],
+						details: makeDetails("parallel")([]),
+						isError: true,
+					};
+				}
+				if (team && team.members.length > config.maxTasks) {
+					return { content: [{ type: "text", text: `团队成员过多（${team.members.length} 名），当前并行上限为 ${config.maxTasks}。` }], details: makeDetails("parallel")([]), isError: true };
+				}
+				const teamTasks = team ? team.members.map((member) => ({
+					agent: member.agent,
+					task: [params.task!.trim(), member.role ? `团队角色：${member.role}` : "", member.instruction ? `职责与要求：${member.instruction}` : ""].filter(Boolean).join("\n\n"),
+				})) : [];
 
 				// 项目级 agent 的 system prompt 受仓库控制；项目未明确信任时先确认一次。
 				const projectRoot = discovery.projectAgentsDir ? dirname(dirname(discovery.projectAgentsDir)) : null;
@@ -119,6 +140,7 @@ export function createSubagentExtension(
 					const requested = new Set<string>();
 					for (const step of params.chain ?? []) requested.add(step.agent);
 					for (const item of params.tasks ?? []) requested.add(item.agent);
+					for (const item of teamTasks) requested.add(item.agent);
 					if (params.agent) requested.add(params.agent);
 					const projectAgents = agents.filter((agent) => agent.source === "project" && requested.has(agent.name));
 					if (projectAgents.length > 0) {
@@ -137,10 +159,11 @@ export function createSubagentExtension(
 					}
 				}
 
-				if (hasTasks && params.tasks!.length > config.maxTasks) {
+				const parallelTasks = hasTasks ? params.tasks! : teamTasks;
+				if ((hasTasks || hasTeam) && parallelTasks.length > config.maxTasks) {
 					return { content: [{ type: "text", text: `并行任务过多，最多 ${config.maxTasks} 个。` }], details: makeDetails("parallel")([]), isError: true };
 				}
-				const tasks = hasChain ? params.chain! : hasTasks ? params.tasks! : [{ agent: params.agent!, task: params.task!, cwd: params.cwd }];
+				const tasks = hasChain ? params.chain! : (hasTasks || hasTeam) ? parallelTasks : [{ agent: params.agent!, task: params.task!, cwd: params.cwd }];
 				const batch = new SubagentBatch(tasks.map((task, index) => ({
 					agent: task.agent,
 					agentSource: agents.find((agent) => agent.name === task.agent)?.source ?? "unknown",
@@ -172,7 +195,7 @@ export function createSubagentExtension(
 					batch.publish();
 					const deps = { runStep, modeDetails: makeDetails(fallbackMode) };
 					const result = hasChain ? await runChain(params.chain!, deps)
-						: hasTasks ? await runParallel(params.tasks!, { ...deps, limits: config })
+						: (hasTasks || hasTeam) ? await runParallel(parallelTasks, { ...deps, limits: config })
 						: await runSingle(tasks[0]!, deps);
 					batch.complete();
 					return {

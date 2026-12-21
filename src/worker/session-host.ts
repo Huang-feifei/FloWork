@@ -1,7 +1,9 @@
 /**
  * 在 worker 内承载一个 pi 会话（AgentSessionRuntime），处理 SessionCommand 并转发事件。
  */
+import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
+import { join } from "node:path";
 import {
 	type AgentSession,
 	type AgentSessionRuntime,
@@ -38,6 +40,8 @@ import { readSubagentSettings } from "@shared/subagent-settings";
 import { toChatMessage, toContentBlocks, toModelInfo, toSessionEvents, toSessionState, toTree } from "./adapter";
 import { createCompactionExtension } from "./compaction";
 import { createDesignSkillExtension, DESIGN_SKILL_FILE } from "./design-skill";
+import { BROWSER_USE_SKILL, createBrowserUseExtension } from "./browser-use";
+const PROJECT_KNOWLEDGE_SKILL = join(import.meta.dirname, "../../resources/skills/project-knowledge/SKILL.md");
 import { ExtensionUI } from "./extension-ui";
 import { type ApprovalRequest, createFloworkExtension } from "./flowork-extension";
 import { BackupLog, createOpsExtension, type OpsTarget, probeHostProfile } from "./ops-tools";
@@ -48,6 +52,7 @@ import { createProjectMemoryExtension } from "./project-memory";
 import { createProjectServiceExtension, type ProjectServiceBridge } from "./project-service";
 import { START_PROJECT_SERVICE } from "./project-service-command";
 import { validateSession } from "./session-files";
+import { captureCheckpointFile } from "../core/checkpoints";
 import { allowedInPlan, createPlanningExtension, DECISION_TOOLS, restoredWorkMode, WORK_MODE_ENTRY } from "./planning";
 
 interface PendingApproval {
@@ -126,6 +131,8 @@ export class SessionHost {
 	private readonly extUI: ExtensionUI;
 	/** 运维会话：工具在远程主机上执行 */
 	private ops: { target: OpsTarget; info: OpsSessionInfo; backups: BackupLog } | undefined;
+	private checkpointId: string | null = null;
+	private checkpointTitle = "";
 
 	constructor(
 		private readonly emit: (event: SessionEvent) => void,
@@ -169,7 +176,19 @@ export class SessionHost {
 		const subagentSettings = readSubagentSettings(settingsManager.getGlobalSettings());
 		const extensionFactories = [
 			createCompactionExtension(() => this.session),
-			createFloworkExtension({ approve: (req, signal) => this.approve(req, signal), skipWriteDiff: !!ops }),
+			createFloworkExtension({
+				approve: (req, signal) => this.approve(req, signal),
+				skipWriteDiff: !!ops,
+				beginTurn: (prompt) => {
+					if (ops) return;
+					this.checkpointId = randomUUID();
+					this.checkpointTitle = prompt.trim().slice(0, 120) || "AI 修改";
+				},
+				captureCheckpoint: async (_toolName, input) => {
+					if (ops || !this.checkpointId || !input || typeof input !== "object" || !("path" in input) || typeof input.path !== "string") return;
+					await captureCheckpointFile(this.session.sessionManager.getSessionId(), this.checkpointId, this.checkpointTitle, this.session.sessionManager.getCwd(), input.path).catch(() => undefined);
+				},
+			}),
 			createPlanningExtension({
 				getMode: () => this.workMode,
 				askUser: (question, options, signal) => this.extUI.askUser(question, options, signal),
@@ -185,6 +204,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
+			extensionFactories.push(createBrowserUseExtension(cwd, settingsManager));
 			if (this.projectService) extensionFactories.push(createProjectServiceExtension(this.projectService, () => this.workMode));
 			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension(), createDesignSkillExtension());
 			if (subagentSettings.enabled) {
@@ -194,7 +214,7 @@ export class SessionHost {
 		const services = await createAgentSessionServices({
 			cwd,
 			settingsManager,
-			resourceLoaderOptions: { extensionFactories, additionalSkillPaths: ops ? undefined : [DESIGN_SKILL_FILE] },
+			resourceLoaderOptions: { extensionFactories, additionalSkillPaths: ops ? undefined : [DESIGN_SKILL_FILE, BROWSER_USE_SKILL, PROJECT_KNOWLEDGE_SKILL] },
 		});
 		return {
 			...(await createAgentSessionFromServices({

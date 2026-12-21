@@ -569,7 +569,7 @@ function entrySource(frameFile: string, layoutFile: string | null, title: string
 	const scene = jsString(`./${frameFile}`);
 	const layoutImport = layoutFile ? `import * as LayoutModule from ${jsString(`./${layoutFile}`)};\n` : "";
 	return `import { createRoot } from "react-dom/client";
-import { MemoryRouter, Route, Routes } from "react-router";
+import { HashRouter, MemoryRouter, Route, Routes } from "react-router";
 import * as SceneModule from ${scene};
 ${layoutImport}
 const container = document.getElementById("root");
@@ -583,9 +583,11 @@ if (!Scene || (typeof Scene !== "function" && typeof Scene !== "object")) {
 \tcontainer.innerHTML = '<pre style="margin:0;padding:24px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#b91c1c;white-space:pre-wrap">画框缺少默认导出的 React 组件。</pre>';
 } else {
 \tconst page = Layout
-\t\t? <Routes><Route element={<Layout />}><Route index element={<Scene />} /></Route></Routes>
+\t\t? <Routes><Route element={<Layout />}><Route path="*" element={<Scene />} /></Route></Routes>
 \t\t: <Scene />;
-\tcreateRoot(container).render(<MemoryRouter initialEntries={["/"]}>{page}</MemoryRouter>);
+\t// 独立预览走 HashRouter 才能保留路由历史并支持点击跳转；其它环境保持内存路由。
+	const Router = window.location.protocol === "flowork-design:" ? HashRouter : MemoryRouter;
+	createRoot(container).render(<Router>{page}</Router>);
 }
 `;
 }

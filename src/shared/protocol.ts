@@ -16,6 +16,15 @@
 import type { DatabaseMethods } from "./database";
 import type { ProjectMemoryMethods } from "./project-memory";
 import type { DesignMethods } from "./design";
+import type { BrowserUseMethods } from "./browser-use";
+import type { GitMethods } from "./git";
+import type { CheckpointMethods } from "./checkpoints";
+import type { KnowledgeMethods } from "./knowledge";
+import type { AgentMethods } from "./agents";
+import type { AutomationMethods } from "./automation";
+import type { RemoteAccessMethods } from "./remote";
+import type { GithubMethods } from "./github";
+import type { ReleaseMethods } from "./release";
 import type { ModelMetadataResult } from "./model-metadata";
 import type { PortForwardMethods } from "./port-forward";
 import type { RemoteMonitorEntry } from "./remote-monitor";
@@ -383,6 +392,9 @@ export type ServiceCommand =
 	| { type: "auth_login"; flowId: string; provider: string; method: "api_key" | "oauth" }
 	| { type: "logout"; provider: string }
 	| { type: "test_model"; provider: string; modelId: string }
+	| { type: "optimize_prompt"; provider: string; modelId: string; prompt: string }
+	| { type: "generate_text"; provider: string; modelId: string; systemPrompt: string; prompt: string; maxTokens?: number }
+	| { type: "generate_commit_message"; provider: string; modelId: string; diff: string }
 	| { type: "get_config_file"; name: ConfigFileName }
 	| { type: "save_config_file"; name: ConfigFileName; text: string; expectedMtime?: number }
 	| { type: "fetch_remote_models"; baseUrl: string; apiKey?: string; provider?: string; ids?: string[]; force?: boolean }
@@ -430,6 +442,9 @@ export interface CommandResultMap {
 	auth_login: { provider: string };
 	logout: null;
 	test_model: TestResult;
+	optimize_prompt: { prompt: string };
+	generate_text: { text: string };
+	generate_commit_message: { message: string };
 	get_config_file: ConfigFile;
 	save_config_file: ConfigFile;
 	fetch_remote_models: ModelMetadataResult;
@@ -786,7 +801,7 @@ export interface GeneratedImage {
 	edited: boolean;
 }
 
-export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, PortForwardMethods, TerminalExtrasMethods, ProjectServiceMethods {
+export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, GitMethods, CheckpointMethods, KnowledgeMethods, AgentMethods, AutomationMethods, GithubMethods, ReleaseMethods, RemoteAccessMethods, BrowserUseMethods, PortForwardMethods, TerminalExtrasMethods, ProjectServiceMethods {
 	"app.info": { params: undefined; result: AppInfo };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */
@@ -930,6 +945,9 @@ export type BackendPush =
 	| { type: "config_changed" }
 	| { type: "projects_changed"; state: ProjectsState }
 	| { type: "project_services_changed"; projectId: string }
+	| { type: "automation_changed" }
+	| { type: "automation_notice"; level: "info" | "warning" | "error"; text: string }
+	| { type: "remote_changed" }
 	/** SSH 主机列表变更 */
 	| { type: "hosts_changed"; hosts: SshHost[] }
 	/** 技能 / 扩展变化，设置页与斜杠命令列表应刷新 */

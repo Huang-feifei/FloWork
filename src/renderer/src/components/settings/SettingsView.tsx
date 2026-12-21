@@ -8,6 +8,8 @@ import { AppearanceTab } from "./AppearanceTab";
 import { CustomProvidersTab } from "./CustomProvidersTab";
 import { PreferencesTab } from "./PreferencesTab";
 import { SubagentTab } from "./SubagentTab";
+import { BrowserUseTab } from "./BrowserUseTab";
+import { RemoteAccessTab } from "./RemoteAccessTab";
 import { McpTab } from "./McpTab";
 import { RawConfigTab } from "./RawConfigTab";
 import { ResourcesTab } from "./ResourcesTab";
@@ -31,12 +33,14 @@ const GROUPS: Array<{ title: string; tabs: Tab[] }> = [
 		tabs: [
 			{ id: "resources", label: "技能与扩展", icon: "files", desc: "当前项目可用的技能、扩展、提示模板与 pi 包；导入、启用 / 禁用、删除。" },
 			{ id: "mcp", label: "MCP 服务", icon: "server", desc: "接入 Model Context Protocol 服务器，扩展本地与网络工具；写入 mcp.json。" },
+			{ id: "browser-use", label: "浏览器操作", icon: "globe", desc: "通过 browser-use 技能让 AI 打开网页、操作表单、截图和验证本地页面。" },
 			{ id: "subagent", label: "子代理", icon: "git-fork", desc: "子代理总开关、并行任务上限、并发数与默认模型；写入 settings.json。" },
 		],
 	},
 	{
 		title: "本机与系统",
 		tabs: [
+			{ id: "remote-access", label: "远程连接", icon: "globe", desc: "用手机浏览器在局域网查看和继续电脑上的会话；配对码一次性使用，后续扩展外网中继与桌面控制。" },
 			{ id: "preferences", label: "偏好设置", icon: "settings", desc: "默认模型、工具、Shell、代理等 pi 设置，写入 settings.json。" },
 			{ id: "appearance", label: "外观", icon: "palette", desc: "主题、强调色、字体与窗口背景；只保存在本机，不改变会话与模型行为。" },
 			{ id: "raw", label: "配置文件", icon: "file-json", desc: "直接编辑 settings.json 与 models.json。" },
@@ -90,6 +94,8 @@ export function SettingsView() {
 						{tab === "resources" && <ResourcesTab />}
 						{tab === "mcp" && <McpTab />}
 						{tab === "subagent" && <SubagentTab />}
+						{tab === "browser-use" && <BrowserUseTab />}
+						{tab === "remote-access" && <RemoteAccessTab />}
 						{tab === "preferences" && <PreferencesTab />}
 						{tab === "appearance" && <AppearanceTab />}
 						{tab === "raw" && <RawConfigTab />}

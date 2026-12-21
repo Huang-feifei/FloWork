@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import { zipSync } from "fflate";
 
 const root = resolve(import.meta.dirname, "..");
 mkdirSync(join(root, "out"), { recursive: true });
@@ -394,6 +395,65 @@ try {
 			assert.equal(direct.mode, "direct");
 			assert.deepEqual(JSON.parse(readFileSync(join(project, emptyName, "design.json"), "utf8")).frames, []);
 			assert.ok(readFileSync(join(project, emptyName, "theme.css"), "utf8").includes("@theme"));
+		});
+		await test("设计历史版本：保存、列表、恢复与恢复前安全备份", async () => {
+			const { name } = await backend.handle("design.create", { projectId: localId, name: "版本回归" });
+			const dir = join(project, name);
+			writeFileSync(join(dir, "theme.css"), "original theme\n");
+			const originalTheme = readFileSync(join(dir, "theme.css"), "utf8");
+			const originalFrame = readFileSync(join(dir, "frames/home.tsx"), "utf8");
+			assert.deepEqual(await backend.handle("design.versions.list", { projectId: localId, name }), []);
+			const saved = await backend.handle("design.versions.save", { projectId: localId, name, label: "初稿" });
+			assert.equal(saved.saved.label, "初稿");
+			assert.equal(saved.saved.fileCount >= 3, true);
+			assert.equal(saved.versions.length, 1);
+			assert.ok(existsSync(join(dir, ".snapshots/design-versions", saved.saved.id, "frames/home.tsx")));
+			writeFileSync(join(dir, "theme.css"), "changed theme\n");
+			writeFileSync(join(dir, "frames/home.tsx"), "changed frame\n");
+			const restored = await backend.handle("design.versions.restore", { projectId: localId, name, id: saved.saved.id });
+			assert.equal(readFileSync(join(dir, "theme.css"), "utf8"), originalTheme);
+			assert.equal(readFileSync(join(dir, "frames/home.tsx"), "utf8"), originalFrame);
+			assert.ok(restored.safetyVersionId);
+			assert.equal(restored.versions.length, 2);
+			assert.equal(restored.versions.find((item) => item.id === restored.safetyVersionId)?.label, "恢复前自动备份");
+			await assert.rejects(backend.handle("design.versions.restore", { projectId: localId, name, id: "../bad" }), /无效的设计版本标识/);
+			await assert.rejects(backend.handle("design.versions.save", { projectId: sshId, name }), /远程项目/);
+		});
+		await test("设计导出导入 .vetdz：归档、恢复、路径校验与同名保护", async () => {
+			const { name } = await backend.handle("design.create", { projectId: localId, name: "导出回归" });
+			writeFileSync(join(project, name, "theme.css"), "export theme\n");
+			const archive = await backend.handle("design.export", { projectId: localId, name });
+			assert.equal(archive.filename, "导出回归.vetd.vetdz");
+			assert.ok(archive.bytes > 0 && archive.dataBase64.startsWith("UEs"));
+			const imported = await backend.handle("design.import", { projectId: localId, name: "导入回归", dataBase64: archive.dataBase64 });
+			assert.equal(imported.name, "导入回归.vetd");
+			assert.match(readFileSync(join(project, imported.name, "theme.css"), "utf8"), /export theme/);
+			assert.equal((await readDesignDocument(project, imported.name)).frames.length, 1);
+			await assert.rejects(backend.handle("design.import", { projectId: localId, name: "导入回归", dataBase64: archive.dataBase64 }), /已存在/);
+			await assert.rejects(backend.handle("design.import", { projectId: localId, name: "坏包", dataBase64: Buffer.from("not zip").toString("base64") }), /有效的 \.vetdz/);
+			const malicious = Buffer.from(zipSync({ "../evil.txt": new TextEncoder().encode("bad") })).toString("base64");
+			await assert.rejects(backend.handle("design.import", { projectId: localId, name: "越界包", dataBase64: malicious }), /非法路径|不允许/);
+			assert.equal(existsSync(join(project, "evil.txt")), false);
+			await assert.rejects(backend.handle("design.export", { projectId: sshId, name }), /远程项目/);
+		});
+		await test("设计批注：添加、标记解决、修改、删除与校验", async () => {
+			const { name, frameId } = await backend.handle("design.create", { projectId: localId, name: "批注回归" });
+			assert.deepEqual(await backend.handle("design.annotations.list", { projectId: localId, name }), []);
+			let list = await backend.handle("design.annotations.add", { projectId: localId, name, input: { frameId, text: " 调整标题间距 ", x: 0.2, y: 0.4 } });
+			assert.equal(list.length, 1);
+			assert.equal(list[0].text, "调整标题间距");
+			assert.equal(list[0].frameId, frameId);
+			assert.equal(list[0].resolved, false);
+			const id = list[0].id;
+			list = await backend.handle("design.annotations.update", { projectId: localId, name, id, patch: { resolved: true, text: "已调整" } });
+			assert.equal(list[0].resolved, true);
+			assert.equal(list[0].text, "已调整");
+			await assert.rejects(backend.handle("design.annotations.add", { projectId: localId, name, input: { text: "   " } }), /批注内容/);
+			await assert.rejects(backend.handle("design.annotations.update", { projectId: localId, name, id: "missing", patch: { resolved: true } }), /不存在/);
+			list = await backend.handle("design.annotations.remove", { projectId: localId, name, id });
+			assert.deepEqual(list, []);
+			const archive = await backend.handle("design.export", { projectId: localId, name });
+			assert.ok(archive.bytes > 0);
 		});
 		await test("designProjectRoot 只接受登记过的本地项目", async () => {
 			const state = {

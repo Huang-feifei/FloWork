@@ -23,6 +23,13 @@ import { sidebarHistoryRegression } from "./sidebar-history-fixtures.mjs";
 import { usageRegression } from "./usage-fixtures.mjs";
 import { draftReplayRegression } from "./draft-replay-fixtures.mjs";
 import { designSystemRegression, seedDesignSystem } from "./design-system-fixtures.mjs";
+import { gitWorkbenchRegression, seedGitWorkbench } from "./git-fixtures.mjs";
+import { capabilityRegression, seedCapabilities } from "./capability-fixtures.mjs";
+import { knowledgeRegression, seedKnowledge } from "./knowledge-fixtures.mjs";
+import { noticeCenterRegression } from "./notice-fixtures.mjs";
+import { agentsRegression, seedAgents, seedTeams, teamRegression } from "./agent-fixtures.mjs";
+import { automationRegression, seedAutomation } from "./automation-fixtures.mjs";
+import { releaseRegression, seedRelease } from "./release-fixtures.mjs";
 import { designTemplateSteps, focusDesignSample, openDesignCanvas, seedDesignCanvas, seedDesignTemplateRegression, verifyDesignCanvas } from "./design-canvas-fixtures.mjs";
 
 const outDir = resolve(process.argv[2] ?? join(root, "out/shots"));
@@ -133,7 +140,7 @@ const verifyWorkspace = `(async () => {
 	};
 	const open = title => navigation.querySelector('button[title="' + title + '"]').click();
 	const heading = async title => {
-		await waitFor(() => [...document.querySelectorAll('main h1')].some(node => node.getClientRects().length && node.textContent === title), '页面标题未更新：' + title);
+		await waitFor(() => [...document.querySelectorAll('main h1, .fw-session-toolbar h1')].some(node => node.getClientRects().length && node.textContent === title), '页面标题未更新：' + title);
 		if (document.querySelector('.fw-app-rail') !== navigation) throw new Error('切页时导航未保持');
 		if (document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1) throw new Error('页面横向溢出：' + title);
 	};
@@ -426,14 +433,22 @@ const verifyIdeLayout = (theme) => `(async () => {
 	const rail = document.querySelector('.fw-app-rail').getBoundingClientRect();
 	const sidebar = document.querySelector('.fw-context-sidebar').getBoundingClientRect();
 	const heading = document.querySelector('.fw-session-toolbar').getBoundingClientRect();
-	if (rail.width > 65 || sidebar.left < rail.right || Math.abs(rail.top - heading.top) > 1) throw new Error('IDE 功能栏布局错误');
+	const links = document.querySelector('.fw-deck-links').getBoundingClientRect();
+	if (rail.width < 200 || sidebar.left !== rail.left || sidebar.top < links.bottom || Math.abs(rail.right - heading.left) > 1 || rail.top !== heading.bottom) throw new Error('统一侧栏或单行标题栏布局错误');
+	if (!document.querySelector('.fw-app-rail [aria-label="新会话"]') || !document.querySelector('.fw-titlebar [aria-label^="搜索"]')) throw new Error('侧栏缺少新会话或搜索入口');
 	if (document.documentElement.dataset.theme !== '${theme}') throw new Error('新会话未使用预期主题');
 	const root = document.querySelector('.fw-workbench');
 	if (root.scrollWidth > root.clientWidth + 1 || document.querySelector('main').scrollWidth > document.querySelector('main').clientWidth + 1) throw new Error('工作台横向溢出');
 	const input = document.querySelector('textarea[aria-label="输入任务"]');
-	const starters = document.querySelectorAll('.fw-session-starter');
-	if (starters.length !== 3 || !input) throw new Error('空会话引导或输入框缺失');
-	starters[0].click();
+	const insertSuggestion = async () => {
+		const suggestions = document.querySelector('.fw-composer-options .fw-picker-trigger');
+		if (!suggestions || !input) throw new Error('空会话引导或输入框缺失');
+		suggestions.click(); await pause();
+		const items = document.querySelectorAll('.fw-composer-options .fw-picker-panel button');
+		if (items.length !== 3) throw new Error('任务建议选项缺失');
+		items[0].click();
+	};
+	await insertSuggestion();
 	await pause();
 	if (!input.value.includes('目录结构') || document.activeElement !== input || window.__floworkStore.getState().messages.length) throw new Error('任务建议没有只填入草稿并聚焦输入框');
 	Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '');
@@ -453,10 +468,14 @@ const verifyIdeLayout = (theme) => `(async () => {
 		if (getComputedStyle(texture).display !== 'none') throw new Error('关闭底纹或提高对比度后仍显示底纹');
 	}
 	store.getState().setAppearance(appearance);
-	const approval = document.querySelector('.fw-composer [aria-label^="审批："]');
+	const projectPicker = document.querySelector('.fw-start-options [aria-label="选择新会话项目"]');
+	projectPicker.click(); await pause();
+	if (!document.querySelector('.fw-start-options .fw-picker-panel button')) throw new Error('新会话项目切换不可用');
+	projectPicker.click(); await pause();
+	const approval = document.querySelector('.fw-start-options [aria-label^="审批："]');
 	approval.click();
 	await pause();
-	const menu = document.querySelector('.fw-composer .fw-picker-panel');
+	const menu = document.querySelector('.fw-start-options .fw-picker-panel');
 	if (!menu || menu.getBoundingClientRect().top < 0) throw new Error('居中输入框的审批菜单超出窗口');
 	approval.click();
 	const state = store.getState().state;
@@ -464,8 +483,9 @@ const verifyIdeLayout = (theme) => `(async () => {
 	await pause();
 	if (conversation.hasAttribute('data-session-starter')) throw new Error('等待加载的历史消息被当成新会话');
 	store.setState({ state });
+	await pause();
 	input.focus();
-	starters[0].click();
+	await insertSuggestion();
 	await pause();
 	store.setState({ messages: [{ role: 'user', content: [{ type: 'text', text: '布局回归' }], timestamp: Date.now() }] });
 	await pause();
@@ -475,14 +495,19 @@ const verifyIdeLayout = (theme) => `(async () => {
 	Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(input, '');
 	input.dispatchEvent(new Event('input', { bubbles: true }));
 	const app = document.getElementById('root');
+	const projects = store.getState().projects;
+	const currentId = store.getState().activeProjectId;
+	store.setState({ projects: { ...projects, projects: projects.projects.map(p => p.id === currentId ? { ...p, name: '非常长的项目名称'.repeat(24) } : p) } });
 	for (const width of [1280, 1024]) {
 		app.style.width = width + 'px'; app.style.height = '720px';
 		await pause();
 		const main = document.querySelector('main');
 		const composer = document.querySelector('.fw-composer');
 		if (main.scrollWidth > main.clientWidth + 1 || composer.scrollWidth > composer.clientWidth + 1) throw new Error(width + 'px 工作台或输入框溢出');
-		if ([...document.querySelectorAll('.fw-session-starter')].some(node => node.scrollWidth > node.clientWidth + 1)) throw new Error('窄会话区建议卡片溢出');
+		const options = document.querySelector('.fw-start-options');
+		if (options.scrollWidth > options.clientWidth + 1) throw new Error('窄会话区前置选项溢出');
 	}
+	store.setState({ projects });
 	const sideToggle = document.getElementById('fw-project-sidebar-toggle');
 	const dockPreference = localStorage.getItem('flowork.sidebarOpen');
 	const widthBefore = conversation.clientWidth;
@@ -502,12 +527,28 @@ const verifyIdeLayout = (theme) => `(async () => {
 
 const startSession = `window.__floworkStore.setState(s => ({ messages: [], toolRuns: {}, rightPanel: 'execution', railVisible: false, state: { ...s.state, sessionName: '', messageCount: 0 } }))`;
 const scenes = {
+	"browser-use": [{ js: `(async () => {
+		window.__floworkStore.getState().setView('settings', 'browser-use');
+		for (let i = 0; i < 80; i++) {
+			const tab = document.querySelector('.fw-settings-sheet');
+			if (tab?.querySelector('[role="status"]')?.textContent.includes('未安装')) {
+				const install = [...tab.querySelectorAll('button')].find(b => b.textContent === '安装运行时');
+				install.click(); await new Promise(r => setTimeout(r, 100));
+				const dialog = document.querySelector('[role="dialog"]');
+				if (!dialog?.textContent.includes('agent-browser@')) throw new Error('安装前未确认固定版本');
+				[...dialog.querySelectorAll('button')].find(b => b.textContent === '取消').click();
+				return;
+			}
+			await new Promise(r => setTimeout(r, 60));
+		}
+		throw new Error('浏览器环境面板未显示缺失状态');
+	})()`, wait: 200 }],
 	"project-processes": [{ js: projectProcessesRegression, wait: 100 }],
 	"project-memory": [mock, { js: projectMemoryRegression, wait: 120 }],
 	"project-memory-dark": [mock, `document.documentElement.dataset.theme = "dark"`, { js: projectMemoryRegression, wait: 120 }],
 	welcome: [setView("welcome"), "window.__floworkStore.getState().setTheme('light')", { js: verifyDesktopStart, wait: 180 }],
 	empty: [`window.__floworkStore.setState({ view: "chat", activeProjectId: null, cwd: null, handleId: null, messages: [], state: null })`],
-	"ide-start": [mock, startSession, { js: verifyIdeLayout('dark'), wait: 120 }],
+	"ide-start": [mock, startSession, { js: verifyIdeLayout('dark'), wait: 120 }, { js: `window.__floworkStore.setState({ rightPanel: null })`, wait: 160 }],
 	"ide-start-light": [mock, startSession, `window.__floworkStore.getState().setTheme('light')`, { js: verifyIdeLayout('light'), wait: 120 }],
 	chat: [mock, showSessionFiles, { js: verifyWorkspace, wait: 80 }, { js: chatTop, wait: 80 }],
 	"chat-dark": [mock, showSessionFiles, `document.documentElement.dataset.theme = "dark"`, { js: chatTop, wait: 80 }],
@@ -560,6 +601,29 @@ const scenes = {
 	design: [openDesignCanvas, { js: verifyDesignCanvas, wait: 150 }],
 	"design-templates": designTemplateSteps,
 	"design-system": [{ js: designSystemRegression, wait: 160 }],
+	"git-workbench": [{ js: gitWorkbenchRegression, wait: 240 }],
+	capabilities: [{ js: capabilityRegression, wait: 220 }],
+	knowledge: [{ js: knowledgeRegression, wait: 220 }],
+	agents: [{ js: agentsRegression, wait: 220 }],
+	teams: [{ js: teamRegression, wait: 220 }],
+	automation: [{ js: automationRegression, wait: 220 }],
+	"release-center": [{ js: releaseRegression, wait: 220 }],
+	"remote-access": [{ js: `(async () => {
+		const store = window.__floworkStore;
+		store.getState().setView('settings', 'remote-access');
+		for (let i = 0; i < 100; i++) {
+			if (document.querySelector('.fw-settings-sheet')?.textContent.includes('局域网远程访问')) break;
+			await new Promise(r => setTimeout(r, 50));
+		}
+		const result = JSON.parse(await window.floworkTransport.request('remote.enable', { enabled: true, port: 47839 }));
+		if (!result.enabled) throw new Error('远程访问启用失败：' + JSON.stringify(result.error));
+		for (let i = 0; i < 100; i++) {
+			if (document.querySelector('.fw-settings-sheet')?.textContent.includes('配对材料')) return;
+			await new Promise(r => setTimeout(r, 50));
+		}
+		throw new Error('远程连接设置页未显示配对材料');
+	})()`, wait: 260 }],
+	"message-center": [mock, { js: noticeCenterRegression, wait: 220 }],
 	...(existsSync(join(root, "flowork-desktop.vetd/design.json")) ? { "design-sample": [openDesignCanvas, { js: focusDesignSample, wait: 600 }] } : {}),
 	imagegen: [setView("imagegen")],
 	"imagegen-regression": [`document.documentElement.dataset.theme = "light"`, { js: imageStudioRegression, wait: 120 }],
@@ -580,6 +644,13 @@ for (const [name, steps] of selectedScenes) {
 	const isProjectProcessesScene = name === "project-processes";
 	const isDesignTemplatesScene = name === "design-templates";
 	const isDesignSystemScene = name === "design-system";
+	const isGitWorkbenchScene = name === "git-workbench";
+	const isCapabilitiesScene = name === "capabilities";
+	const isKnowledgeScene = name === "knowledge";
+	const isAgentsScene = name === "agents";
+	const isAutomationScene = name === "automation";
+	const isReleaseScene = name === "release-center";
+	const isTeamsScene = name === "teams";
 	try {
 		for (const dir of ["home", "data", "agent"]) mkdirSync(join(temp, dir), { recursive: true });
 		const verifyTemplateFiles = isDesignTemplatesScene ? seedDesignTemplateRegression(temp) : undefined;
@@ -588,6 +659,13 @@ for (const [name, steps] of selectedScenes) {
 			writeFileSync(join(temp, "data", "hosts.json"), JSON.stringify({ version: 1, hosts: remoteHosts }));
 		}
 		if (isDesignSystemScene) seedDesignSystem(temp);
+		if (isGitWorkbenchScene) seedGitWorkbench(temp);
+		if (isCapabilitiesScene) seedCapabilities(temp);
+		if (isKnowledgeScene) seedKnowledge(temp);
+		if (isAgentsScene) seedAgents(temp);
+		if (isAutomationScene) seedAutomation(temp);
+		if (isReleaseScene) seedRelease(temp);
+		if (isTeamsScene) seedTeams(temp);
 		if (name === "design" || name === "design-sample") seedDesignCanvas(temp, name === "design-sample" ? root : undefined);
 		if (name.startsWith("imagegen-regression")) seedImageStudioCache(join(temp, "agent"), true);
 		if (name === "gallery-populated" || name === "gallery-regression") seedImageStudioCache(join(temp, "agent"));
@@ -612,7 +690,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || isDesignSystemScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay", "design-system"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || isDesignSystemScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay", "browser-use", "git-workbench", "capabilities", "knowledge", "message-center", "agents", "teams", "automation", "remote-access", "release-center"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

@@ -10,6 +10,8 @@ import { ProjectMemory } from "./ProjectMemory";
 import { ServerFiles } from "./ServerFiles";
 import { ServerStatus } from "./ServerStatus";
 import { SessionFiles } from "./SessionFiles";
+import { CheckpointsPanel } from "./CheckpointsPanel";
+import "./checkpoints.css";
 import "./conversation-inspector.css";
 
 const DesignView = lazy(() => import("../design/DesignView").then(m => ({ default: m.DesignView })));
@@ -18,6 +20,7 @@ const PANEL_TABS: readonly PanelTab[] = [
 	{ id: "files", label: "项目文件", hint: "浏览、搜索与引用项目文件", icon: "files" },
 	{ id: "execution", label: "执行树", hint: "查看任务步骤和工具输出", icon: "list-tree" },
 	{ id: "session", label: "会话文件", hint: "本会话读写过的文件", icon: "file-code" },
+	{ id: "checkpoints", label: "检查点", hint: "查看每轮 AI 修改前的文件备份并恢复", icon: "undo" },
 	{ id: "browser", label: "内置浏览器", hint: "在会话旁浏览网页或预览 HTML", icon: "globe" },
 	{ id: "design", label: "设计画布", hint: "在会话旁查看和实时预览设计", icon: "palette" },
 	{ id: "memory", label: "项目记忆", hint: "查看和管理跨会话共享的项目约定与决策", icon: "file-code" },
@@ -75,7 +78,7 @@ export function RightPanel() {
 
 	return (
 		<aside ref={ref} id="conversation-tools" aria-label="右侧工具面板" className="fw-inspector fw-conversation-inspector relative flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-l border-border"
-			style={{ width: resizable ? (available ? width : "48%") : active === "memory" ? 380 : active === "session" ? 286 : 300 }}>
+			style={{ width: resizable ? (available ? width : "48%") : active === "memory" ? 380 : active === "session" ? 286 : active === "checkpoints" ? 330 : 300 }}>
 			{resizable && <div role="separator" aria-label={isBrowser ? "调整浏览器宽度" : "调整设计面板宽度"} aria-orientation="vertical" tabIndex={0}
 				aria-valuemin={Math.round(Math.min(360, available * 0.45))} aria-valuemax={Math.round(Math.max(0, available - 380))} aria-valuenow={width}
 				className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize touch-none hover:bg-primary/40 focus:bg-primary/40 focus:outline-none"
@@ -123,6 +126,7 @@ export function RightPanel() {
 			{active === "server" && isRemote && <ServerFiles />}
 			{active === "services" && isRemote && <ServerStatus />}
 			{active === "session" && <SessionFiles />}
+			{active === "checkpoints" && <CheckpointsPanel />}
 			{isBrowser && <BrowserPanel />}
 			{active === "design" && <Suspense fallback={<p className="p-3 text-muted">正在加载设计…</p>}><DesignView compact /></Suspense>}
 		</aside>

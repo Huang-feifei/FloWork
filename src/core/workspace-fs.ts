@@ -2,7 +2,7 @@
  * 工作区文件浏览：按目录懒加载列出条目、读取文件用于预览。
  * 所有路径都必须位于工作区根目录之内。
  */
-import { mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
@@ -341,6 +341,38 @@ export async function searchWorkspaceFiles(root: string, query: string, limit = 
 	}
 	matches.sort((a, b) => b.score - a.score || a.path.length - b.path.length);
 	return { matches: matches.slice(0, limit), total: entry.files.length, truncated: entry.truncated };
+}
+
+/** 远程文件下载：读取有界原始字节（base64），拒绝符号链接或越界路径。 */
+export async function readWorkspaceBytes(root: string, path: string, maxBytes = 8 * 1024 * 1024): Promise<{ path: string; size: number; dataBase64: string }> {
+	const { abs, rel } = resolveInside(root, path);
+	const rootReal = await realpath(root);
+	const fileReal = await realpath(abs);
+	resolveInside(rootReal, fileReal);
+	const info = await stat(fileReal);
+	if (!info.isFile()) throw new Error(`不是文件：${path}`);
+	if (info.size > maxBytes) throw new Error(`文件超过 ${Math.round(maxBytes / 1024 / 1024)} MB 下载上限`);
+	const buffer = await readFile(fileReal);
+	if (buffer.length > maxBytes) throw new Error("文件在读取期间变大，已取消");
+	return { path: rel, size: buffer.length, dataBase64: buffer.toString("base64") };
+}
+
+/** 远程文件上传：写入工作区普通文件，拒绝覆盖符号链接或写到工作区外。 */
+export async function writeWorkspaceBytes(root: string, path: string, bytes: Buffer): Promise<{ path: string; size: number }> {
+	const { abs, rel } = resolveInside(root, path);
+	const rootReal = await realpath(root);
+	try {
+		const info = await lstat(abs);
+		if (info.isSymbolicLink() || !info.isFile()) throw new Error("目标不是普通文件");
+		resolveInside(rootReal, await realpath(abs));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+	}
+	await mkdir(dirname(abs), { recursive: true });
+	resolveInside(rootReal, await realpath(dirname(abs)));
+	await writeFile(abs, bytes);
+	invalidateSearchIndex(root);
+	return { path: rel, size: bytes.length };
 }
 
 /** 写入或外部变化后让搜索索引失效 */

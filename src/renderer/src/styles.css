@@ -27,8 +27,8 @@
 
 	/* ---------- 表面：由外到内都是浅色玻璃，卡片为白 ---------- */
 	--color-chrome: rgb(255 255 255 / 0.86);
-	--color-sidebar: rgb(245 245 247 / 0.9);
-	--color-bg: rgb(245 245 247 / 0.94);
+	--color-sidebar: #f6f5f7;
+	--color-bg: #ffffff;
 	--color-term: rgb(255 255 255 / 0.95);
 	--color-term-bar: rgb(245 245 247 / 0.95);
 	--color-term-prompt: rgb(0 0 0 / 0.035);
@@ -91,22 +91,22 @@
 /* 深色 IDE：不透明的中性石墨表面，避免壁纸与绿色底色干扰代码阅读。 */
 html[data-theme="dark"] {
 	color-scheme: dark;
-	--color-chrome: #16181d;
-	--color-sidebar: #1b1d23;
-	--color-bg: #202229;
-	--color-term: #252830;
-	--color-term-bar: #1d1f26;
+	--color-chrome: #141416;
+	--color-sidebar: #1a191e;
+	--color-bg: #101011;
+	--color-term: #1c1c1e;
+	--color-term-bar: #171719;
 	--color-term-prompt: rgb(255 255 255 / 0.04);
-	--color-panel: #252830;
-	--color-panel-2: #2d3039;
-	--color-glass: #252830;
-	--color-border: #ffffff0d;
-	--color-border-strong: #ffffff21;
-	--color-highlight: #ffffff08;
+	--color-panel: #202023;
+	--color-panel-2: #ffffff10;
+	--color-glass: #222225;
+	--color-border: #ffffff12;
+	--color-border-strong: #ffffff24;
+	--color-highlight: #ffffff0b;
 
-	--color-fg: #e2e5ec;
-	--color-muted: #a1a7b5;
-	--color-faint: #858d9e;
+	--color-fg: #dfdfe2;
+	--color-muted: #a3a3ac;
+	--color-faint: #898991;
 
 	/* 深色下强调色也是同一支蓝（与浅色体系一致，不再用旧的橙色品牌色） */
 	--color-accent: #0a84ff;
@@ -131,7 +131,7 @@ html[data-theme="dark"] {
 
 	/* 与 src/shared/window-colors.ts 的 WINDOW_COLORS.dark 一致（主进程窗口底色） */
 	--color-window: #16181d;
-	--color-surface-solid: #252830;
+	--color-surface-solid: #232326;
 	--color-scrollbar: rgb(255 255 255 / 0.16);
 	--color-scrollbar-hover: rgb(255 255 255 / 0.28);
 	--color-shadow: rgb(0 0 0 / 0.6);
@@ -141,9 +141,9 @@ html[data-theme="dark"] {
 	--color-pre-bg: rgb(0 0 0 / 0.28);
 
 	/* 体系新增的 token 在深色下也必须给值，否则卡片会保持白色、蓝字会看不清 */
-	--color-surface: #202229;
-	--color-surface-raised: #2a2d36;
-	--color-surface-foreground: #e2e5ec;
+	--color-surface: #171719;
+	--color-surface-raised: #1e1e20;
+	--color-surface-foreground: #dfdfe2;
 	--color-primary: #0a84ff;
 	--color-primary-strong: #409cff;
 	--color-primary-soft: rgb(10 132 255 / 0.2);

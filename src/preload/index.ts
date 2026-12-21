@@ -5,7 +5,7 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import { type ElectronBridge, ELECTRON_CHANNELS } from "@shared/protocol";
 import { BROWSER_CHANNELS, type BrowserBridge, type BrowserState } from "@shared/browser";
-import { DESIGN_PREVIEW_CHANNELS, type DesignPreviewBridge, type DesignPreviewState } from "@shared/design";
+import { DESIGN_PREVIEW_CHANNELS, type DesignPreviewBridge, type DesignPreviewNavigation, type DesignPreviewState } from "@shared/design";
 import { APP_UPDATE_CHANNELS, type AppUpdateBridge, type AppUpdateState } from "@shared/app-update";
 
 // 只做转发：跨 contextBridge 的载荷一律是 JSON 字符串，解析在渲染进程侧做（见 api/transport.ts）。
@@ -46,14 +46,21 @@ const theme = {
 const designPreview: DesignPreviewBridge = {
 	command: (command) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.command, command),
 	capture: (owner) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.capture, owner),
+	exportPdf: (owner) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.exportPdf, owner),
 	pickElement: (owner) => ipcRenderer.invoke(DESIGN_PREVIEW_CHANNELS.pickElement, owner),
 	onState: (listener) => {
 		const handler = (_event: IpcRendererEvent, state: DesignPreviewState) => listener(state);
 		ipcRenderer.on(DESIGN_PREVIEW_CHANNELS.state, handler);
 		return () => ipcRenderer.off(DESIGN_PREVIEW_CHANNELS.state, handler);
 	},
+	onNavigation: (listener) => {
+		const handler = (_event: IpcRendererEvent, navigation: DesignPreviewNavigation) => listener(navigation);
+		ipcRenderer.on(DESIGN_PREVIEW_CHANNELS.navigation, handler);
+		return () => ipcRenderer.off(DESIGN_PREVIEW_CHANNELS.navigation, handler);
+	},
 };
 contextBridge.exposeInMainWorld("floworkDesignPreview", designPreview);
+contextBridge.exposeInMainWorld("floworkNotify", { show: (payload: { title: string; body: string }) => ipcRenderer.invoke("flowork:notify:show", payload) as Promise<void> });
 contextBridge.exposeInMainWorld("floworkBrowser", browser);
 contextBridge.exposeInMainWorld("floworkTransport", transport);
 contextBridge.exposeInMainWorld("floworkWindow", windowControls);

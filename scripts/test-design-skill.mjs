@@ -39,6 +39,7 @@ try {
 	const command = (await send({ type: "get_commands" })).find(c => `/${c.name}` === skill);
 	assert.equal(command?.source, "skill");
 	assert.match(command.description, /画布/);
+	assert.ok((await send({ type: "get_commands" })).some(c => c.name === "skill:project-knowledge" && c.source === "skill"), "未加载知识库技能");
 	console.log("✓ 空白本地配置下，真实会话的 / 菜单已加载内置设计 Skill");
 
 	await send({ type: "set_work_mode", mode: "plan" });

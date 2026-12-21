@@ -19,6 +19,10 @@ export interface FloworkExtensionHost {
 	approve(request: ApprovalRequest, signal: AbortSignal | undefined): Promise<string | null>;
 	/** 运维会话：write 的文件在远程，不能用本地文件生成 diff */
 	skipWriteDiff?: boolean;
+	/** 新的用户轮次开始：为本地 AI 修改建立独立检查点。 */
+	beginTurn?(prompt: string): void;
+	/** write / edit 执行前保存原文件，用于按轮恢复。 */
+	captureCheckpoint?(toolName: string, input: unknown): Promise<void>;
 }
 
 /** diff 过大时不放进会话记录 */
@@ -43,6 +47,10 @@ export function createFloworkExtension(host: FloworkExtensionHost): ExtensionFac
 		/** toolCallId → write 之前的文件内容（null 表示新建文件） */
 		const snapshots = new Map<string, { path: string; before: string | null }>();
 
+		pi.on("before_agent_start", (event) => {
+			if (event.messageType === "user") host.beginTurn?.(event.prompt);
+		});
+
 		pi.on("tool_call", async (event, ctx) => {
 			const reason = await host.approve(
 				{ toolCallId: event.toolCallId, toolName: event.toolName, input: event.input },
@@ -50,6 +58,9 @@ export function createFloworkExtension(host: FloworkExtensionHost): ExtensionFac
 			);
 			if (reason !== null) return { block: true, reason };
 
+			if ((event.toolName === "write" || event.toolName === "edit") && host.captureCheckpoint) {
+				await host.captureCheckpoint(event.toolName, event.input);
+			}
 			if (event.toolName === "write" && !host.skipWriteDiff) {
 				const input = event.input as { path?: unknown };
 				if (typeof input.path === "string") {

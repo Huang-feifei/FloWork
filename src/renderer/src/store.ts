@@ -63,10 +63,10 @@ export interface Notice {
 	text: string;
 }
 
-export type View = "welcome" | "chat" | "review" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
+export type View = "welcome" | "chat" | "review" | "git" | "knowledge" | "agents" | "teams" | "github" | "release" | "automation" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
 export type RemoteSection = "hosts" | "recent" | "terminal" | "files" | "forwards" | "monitor";
-export type RightPanel = "files" | "execution" | "session" | "server" | "services" | "browser" | "memory" | "design";
-export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "appearance" | "raw";
+export type RightPanel = "files" | "execution" | "session" | "checkpoints" | "server" | "services" | "browser" | "memory" | "design";
+export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "browser-use" | "remote-access" | "appearance" | "raw";
 /** 命令面板的初始分类：全部 / 命令 / 文件 / 会话 */
 export type PaletteMode = "all" | "commands" | "files" | "sessions";
 /** 底部面板的页签 */
@@ -139,6 +139,9 @@ interface AppState extends SessionSlice {
 	unread: Record<string, boolean>;
 
 	notices: Notice[];
+	/** 消息中心历史（本机持久化，最多 200 条） */
+	noticeHistory: NoticeRecord[];
+	noticeCenterOpen: boolean;
 	approvalMode: ApprovalMode;
 	/** 需要填入输入框的文本（回溯 / 分叉时返回的原消息，或从队列取回的消息）；seq 变化时输入框读取 */
 	draft: { text: string; images?: ImageAttachment[]; seq: number; append?: boolean };
@@ -167,6 +170,9 @@ interface AppState extends SessionSlice {
 	filesVersion: number;
 	/** 技能 / 扩展可能变化时递增，斜杠命令与资源页据此刷新 */
 	resourcesVersion: number;
+	/** 定时 / 批量任务状态可能变化时递增 */
+	automationVersion: number;
+	remoteVersion: number;
 
 	init(): Promise<void>;
 	setView(view: View, tab?: SettingsTab): void;
@@ -264,7 +270,30 @@ interface AppState extends SessionSlice {
 
 	pushNotice(level: Notice["level"], text: string): void;
 	dismissNotice(id: number): void;
+	setNoticeCenterOpen(open: boolean): void;
+	markNoticesRead(): void;
+	clearNoticeHistory(): void;
+	removeNoticeRecord(id: number): void;
 	applyPush(push: BackendPush): void;
+}
+
+export interface NoticeRecord { id: number; level: Notice["level"]; text: string; at: number; read: boolean }
+const NOTICE_HISTORY_KEY = "flowork.noticeHistory";
+const MAX_NOTICE_HISTORY = 200;
+function storedNoticeHistory(): NoticeRecord[] {
+	try {
+		const parsed: unknown = JSON.parse(localStorage.getItem(NOTICE_HISTORY_KEY) ?? "[]");
+		if (!Array.isArray(parsed)) return [];
+		return parsed.filter((item): item is NoticeRecord => !!item && typeof item === "object"
+			&& typeof (item as NoticeRecord).id === "number" && Number.isFinite((item as NoticeRecord).id)
+			&& ((item as NoticeRecord).level === "info" || (item as NoticeRecord).level === "warning" || (item as NoticeRecord).level === "error")
+			&& typeof (item as NoticeRecord).text === "string"
+			&& typeof (item as NoticeRecord).at === "number" && Number.isFinite((item as NoticeRecord).at)
+			&& typeof (item as NoticeRecord).read === "boolean").slice(0, MAX_NOTICE_HISTORY);
+	} catch { return []; }
+}
+function persistNoticeHistory(history: NoticeRecord[]): void {
+	try { localStorage.setItem(NOTICE_HISTORY_KEY, JSON.stringify(history.slice(0, MAX_NOTICE_HISTORY))); } catch { /* 存储不可用时只保留本次会话记录 */ }
 }
 
 const LAST_PROJECT_KEY = "flowork.lastProject";
@@ -294,7 +323,7 @@ function storedRecentRemoteHosts(): Record<string, number> {
 
 function storedPanel(key = PANEL_KEY): RightPanel | null {
 	const v = localStorage.getItem(key);
-	return v === "files" || v === "execution" || v === "session" || v === "server" || v === "services" || v === "browser" || v === "memory" || v === "design" ? v : null;
+	return v === "files" || v === "execution" || v === "session" || v === "checkpoints" || v === "server" || v === "services" || v === "browser" || v === "memory" || v === "design" ? v : null;
 }
 
 export function projectSidebarVisible(s: Pick<AppState, "sidebarCompact" | "sidebarOpen" | "sidebarDrawerOpen">): boolean {
@@ -385,7 +414,7 @@ function operationKey(cwd: string, path: string): string {
 	return JSON.stringify([normalizedPath(cwd), normalizedPath(path)]);
 }
 
-let noticeSeq = 0;
+let noticeSeq = Date.now();
 let initialized = false;
 
 /** 错误文本里带 HOST_KEY_CHANGED 前缀时取出 hostId（错误可能被包在「打开项目失败：」等前缀之后，或被 JSON 转义） */
@@ -708,6 +737,8 @@ export const useApp = create<AppState>()((set, get) => {
 		expanded: storedExpanded(),
 		unread: {},
 		notices: [],
+		noticeHistory: storedNoticeHistory(),
+		noticeCenterOpen: false,
 		approvalMode: storedApprovalMode(),
 		draft: { text: "", seq: 0 },
 		draftAppliedSeq: 0,
@@ -724,6 +755,8 @@ export const useApp = create<AppState>()((set, get) => {
 		panelTab: "terminal",
 		filesVersion: 0,
 		resourcesVersion: 0,
+		automationVersion: 0,
+		remoteVersion: 0,
 
 		async init() {
 			if (initialized) return;
@@ -1474,12 +1507,49 @@ export const useApp = create<AppState>()((set, get) => {
 				return;
 			}
 			const id = ++noticeSeq;
-			set((s) => ({ notices: [...s.notices.slice(-4), { id, level, text }] }));
+			set((s) => {
+				const history = [{ id, level, text, at: Date.now(), read: false }, ...s.noticeHistory].slice(0, MAX_NOTICE_HISTORY);
+				persistNoticeHistory(history);
+				return { notices: [...s.notices.slice(-4), { id, level, text }], noticeHistory: history };
+			});
 			if (level !== "error") setTimeout(() => get().dismissNotice(id), 6000);
+			if (typeof document !== "undefined" && typeof window !== "undefined" && (document.hidden || !document.hasFocus())) {
+				void window.floworkNotify?.show({ title: level === "error" ? "FloWork · 错误" : "FloWork", body: text.slice(0, 1000) }).catch(() => undefined);
+			}
 		},
 
 		dismissNotice(id) {
 			set((s) => ({ notices: s.notices.filter((n) => n.id !== id) }));
+		},
+
+		setNoticeCenterOpen(open) {
+			if (!open) { set({ noticeCenterOpen: false }); return; }
+			set((s) => {
+				const history = s.noticeHistory.map((item) => item.read ? item : { ...item, read: true });
+				persistNoticeHistory(history);
+				return { noticeCenterOpen: true, noticeHistory: history };
+			});
+		},
+
+		markNoticesRead() {
+			set((s) => {
+				if (s.noticeHistory.every((item) => item.read)) return {};
+				const history = s.noticeHistory.map((item) => ({ ...item, read: true }));
+				persistNoticeHistory(history);
+				return { noticeHistory: history };
+			});
+		},
+
+		clearNoticeHistory() {
+			set(() => { persistNoticeHistory([]); return { noticeHistory: [] }; });
+		},
+
+		removeNoticeRecord(id) {
+			set((s) => {
+				const history = s.noticeHistory.filter((item) => item.id !== id);
+				persistNoticeHistory(history);
+				return { noticeHistory: history };
+			});
 		},
 
 		applyPush(push) {
@@ -1508,6 +1578,15 @@ export const useApp = create<AppState>()((set, get) => {
 				}
 				case "projects_changed":
 					set({ projects: push.state });
+					return;
+				case "automation_changed":
+					set((s) => ({ automationVersion: s.automationVersion + 1 }));
+					return;
+				case "automation_notice":
+					get().pushNotice(push.level, push.text);
+					return;
+				case "remote_changed":
+					set((s) => ({ remoteVersion: s.remoteVersion + 1 }));
 					return;
 				case "hosts_changed":
 					set({ hosts: push.hosts });

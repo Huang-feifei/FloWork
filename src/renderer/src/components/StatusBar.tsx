@@ -135,7 +135,7 @@ export function StatusBar() {
 
 	return (
 		<footer className="fw-statusbar flex h-7 shrink-0 items-center gap-0.5 px-3 text-[11.5px] text-muted select-none">
-			<span className="flex items-center gap-1.5 px-2.5 font-medium text-fg">
+			<span className="fw-runtime-meta flex items-center gap-1.5 px-2.5">
 				<span className="tabular-nums">{connection === "open" ? `v${info?.version ?? "…"}` : connection === "error" ? "初始化失败" : "启动中"}</span>
 			</span>
 			{project && (
@@ -179,8 +179,7 @@ export function StatusBar() {
 					</span>
 				))}
 			{view === "chat" && <Usage project={project ? projectName(project) : ""} />}
-			{node && <span className="px-2.5 text-faint">node {node}</span>}
-			<span className="px-2.5 text-faint">桌面版</span>
+			{node && <span className="fw-runtime-meta px-2.5 text-faint">node {node}</span>}
 		</footer>
 	);
 }

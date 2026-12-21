@@ -11,6 +11,7 @@ declare global {
 		floworkTransport: ElectronBridge;
 		floworkBrowser: BrowserBridge;
 		floworkDesignPreview: DesignPreviewBridge;
+		floworkNotify?: { show(payload: { title: string; body: string }): Promise<void> };
 		floworkAppUpdate?: AppUpdateBridge;
 		/** 自绘标题栏的窗口按钮 */
 		floworkWindow: {

@@ -70,6 +70,23 @@ export interface DesignTemplateSummary {
 	preview: DesignSystemPreview;
 }
 
+export interface DesignAnnotation {
+	id: string;
+	frameId: string | null;
+	x: number;
+	y: number;
+	text: string;
+	createdAt: number;
+	resolved: boolean;
+}
+
+export interface DesignVersionSummary {
+	id: string;
+	label: string;
+	createdAt: number;
+	fileCount: number;
+}
+
 export interface DesignSystemState {
 	templateId: string | null;
 	backupAvailable: boolean;
@@ -88,14 +105,41 @@ export interface DesignMethods {
 	"design.system": { params: { projectId: string; name: string }; result: DesignSystemState };
 	"design.applyTemplate": { params: { projectId: string; name: string; templateId: string }; result: { mode: "direct" | "restyle"; frameCount: number; prompt?: string } & DesignSystemState };
 	"design.restoreBackup": { params: { projectId: string; name: string }; result: DesignSystemState };
+	"design.versions.list": { params: { projectId: string; name: string }; result: DesignVersionSummary[] };
+	"design.versions.save": { params: { projectId: string; name: string; label?: string }; result: { versions: DesignVersionSummary[]; saved: DesignVersionSummary } };
+	"design.versions.restore": { params: { projectId: string; name: string; id: string }; result: { versions: DesignVersionSummary[]; safetyVersionId: string | null } };
+	"design.export": { params: { projectId: string; name: string }; result: { filename: string; bytes: number; dataBase64: string } };
+	"design.annotations.list": { params: { projectId: string; name: string }; result: DesignAnnotation[] };
+	"design.annotations.add": { params: { projectId: string; name: string; input: { frameId?: string | null; x?: number; y?: number; text: string } }; result: DesignAnnotation[] };
+	"design.annotations.update": { params: { projectId: string; name: string; id: string; patch: { text?: string; resolved?: boolean } }; result: DesignAnnotation[] };
+	"design.annotations.remove": { params: { projectId: string; name: string; id: string }; result: DesignAnnotation[] };
+	"design.import": { params: { projectId: string; name: string; dataBase64: string }; result: CreatedDesign };
 	"design.target": { params: DesignTarget; result: { file: string; title: string } };
 }
+
+export interface DesignPreviewViewport {
+	width: number;
+	height: number;
+}
+
+export interface DesignPreviewNavigation {
+	owner: string;
+	/** HashRouter 当前路由路径（不含查询串与界面外地址） */
+	path: string;
+	canGoBack: boolean;
+	canGoForward: boolean;
+}
+
+export type DesignNavigateAction = "back" | "forward" | "home" | "reload";
 
 export type DesignPreviewCommand =
 	| { type: "open"; owner: string; target: DesignTarget }
 	| { type: "close" | "refresh" | "cancel-pick"; owner: string }
 	| { type: "bounds"; owner: string; bounds: BrowserBounds | null }
-	| { type: "occlusion"; blocked: boolean };
+	| { type: "occlusion"; blocked: boolean }
+	| { type: "interact"; owner: string; enabled: boolean }
+	| { type: "viewport"; owner: string; viewport: DesignPreviewViewport | null }
+	| { type: "navigate"; owner: string; action: DesignNavigateAction };
 
 export type DesignPreviewState =
 	| { owner: string; phase: "authorizing" | "building" | "ready" }
@@ -118,14 +162,19 @@ export interface DesignElementPick {
 	image: DesignPreviewImage;
 }
 
+export interface DesignPreviewPdf { dataBase64: string; bytes: number }
+
 export interface DesignPreviewBridge {
 	command(command: DesignPreviewCommand): Promise<void>;
 	capture(owner: string): Promise<DesignPreviewImage>;
+	exportPdf(owner: string): Promise<DesignPreviewPdf>;
 	pickElement(owner: string): Promise<DesignElementPick | null>;
 	onState(listener: (state: DesignPreviewState) => void): () => void;
+	onNavigation(listener: (navigation: DesignPreviewNavigation) => void): () => void;
 }
 
 export const DESIGN_PREVIEW_CHANNELS = {
 	command: "flowork:design:preview", state: "flowork:design:preview-state",
-	capture: "flowork:design:capture", pickElement: "flowork:design:pick-element",
+	navigation: "flowork:design:preview-navigation",
+	capture: "flowork:design:capture", exportPdf: "flowork:design:export-pdf", pickElement: "flowork:design:pick-element",
 } as const;

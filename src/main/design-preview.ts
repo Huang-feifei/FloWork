@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { type BrowserWindow, dialog, protocol, session, type Session, WebContentsView } from "electron";
 import type { BrowserBounds } from "@shared/browser";
-import { DESIGN_PREVIEW_CHANNELS, type DesignElementPick, type DesignPreviewCommand, type DesignPreviewImage, type DesignPreviewState, type DesignTarget } from "@shared/design";
+import { DESIGN_PREVIEW_CHANNELS, type DesignElementPick, type DesignPreviewCommand, type DesignPreviewImage, type DesignPreviewNavigation, type DesignPreviewPdf, type DesignPreviewState, type DesignPreviewViewport, type DesignTarget } from "@shared/design";
 import { type ElementBounds, inspectDesignElement, markDesignElement, waitForDesignClick } from "./design-element-pick";
 import { compileDesignFrame, type CompiledDesignFrame } from "../core/design-compiler";
 import { designProjectRoot, readDesignFrameTarget } from "../core/design-documents";
@@ -31,6 +31,8 @@ interface Preview {
 	compiled?: CompiledDesignFrame;
 	bounds: BrowserBounds | null;
 	phase: DesignPreviewState["phase"];
+	interacting: boolean;
+	viewport: DesignPreviewViewport | null;
 	queued: boolean;
 	failed: boolean;
 	view?: WebContentsView;
@@ -60,6 +62,23 @@ function validatedCommand(input: unknown): DesignPreviewCommand {
 			const bounds = value.bounds as Record<string, unknown> | null;
 			if (!bounds || typeof bounds !== "object") break;
 			if ([bounds.x, bounds.y, bounds.width, bounds.height].every(v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 100_000)) {
+				return input as DesignPreviewCommand;
+			}
+			break;
+		}
+		case "interact": {
+			if (typeof value.enabled === "boolean") return input as DesignPreviewCommand;
+			break;
+		}
+		case "navigate": {
+			if (value.action === "back" || value.action === "forward" || value.action === "home" || value.action === "reload") return input as DesignPreviewCommand;
+			break;
+		}
+		case "viewport": {
+			if (value.viewport === null) return input as DesignPreviewCommand;
+			const viewport = value.viewport as Record<string, unknown> | null;
+			if (!viewport || typeof viewport !== "object" || Array.isArray(viewport)) break;
+			if ([viewport.width, viewport.height].every(v => typeof v === "number" && Number.isFinite(v) && v >= 160 && v <= 3840)) {
 				return input as DesignPreviewCommand;
 			}
 			break;
@@ -135,6 +154,9 @@ export class DesignPreviewManager {
 			case "refresh": if (active.root) this.enqueue(active); break;
 			case "cancel-pick": this.cancelPick(); break;
 			case "bounds": active.bounds = command.bounds; this.layout(); break;
+			case "interact": active.interacting = command.enabled; if (command.enabled) active.view?.webContents.focus(); break;
+			case "viewport": active.viewport = command.viewport; this.layout(); break;
+			case "navigate": this.navigate(active, command.action); break;
 		}
 	}
 
@@ -147,6 +169,29 @@ export class DesignPreviewManager {
 			throw new Error("当前画框尚不可截图，请等实时预览显示后重试。");
 		}
 		return { active, view, page };
+	}
+
+	/** Only the current, visible sandboxed frame can be exported; page size follows the frame dimensions. */
+	async exportPdf(owner: unknown): Promise<DesignPreviewPdf> {
+		const surface = this.currentSurface(owner);
+		const { active, view, page } = surface;
+		if (this.elementPick || this.capturing) throw new Error("正在截图、导出或批注选择，请稍后再试。");
+		const compiled = active.compiled;
+		if (!compiled) throw new Error("画框尚未编译完成，请稍后再试。");
+		const size = active.viewport ?? compiled;
+		this.capturing = true;
+		try {
+			const pdf = await view.webContents.printToPDF({
+				printBackground: true,
+				pageSize: { width: size.width / 96, height: size.height / 96 },
+				margins: { top: 0, bottom: 0, left: 0, right: 0 },
+				preferCSSPageSize: false,
+			});
+			if (this.active !== active || active.view !== view || active.phase !== "ready" || active.page !== page) throw new Error("画框已切换或正在更新，请重新导出。");
+			if (pdf.length === 0) throw new Error("未能生成 PDF，请重试。");
+			if (pdf.length > 32 * 1024 * 1024) throw new Error("PDF 超过 32 MB 上限。");
+			return { dataBase64: pdf.toString("base64"), bytes: pdf.length };
+		} finally { this.capturing = false; }
 	}
 
 	/** Only the current, visible sandboxed frame can be captured. Never capture the application window. */
@@ -211,7 +256,7 @@ export class DesignPreviewManager {
 
 	private async open(owner: string, target: DesignTarget): Promise<void> {
 		this.close();
-		const active: Preview = { owner, target, origin: `${SCHEME}://${randomUUID()}`, phase: "authorizing", queued: false, failed: false, bounds: null };
+		const active: Preview = { owner, target, origin: `${SCHEME}://${randomUUID()}`, phase: "authorizing", interacting: true, viewport: null, queued: false, failed: false, bounds: null };
 		this.active = active;
 		this.publish(active, { owner, phase: "authorizing" });
 		try {
@@ -282,6 +327,17 @@ export class DesignPreviewManager {
 		contents.on("will-frame-navigate", event => event.preventDefault());
 		contents.on("will-redirect", event => event.preventDefault());
 		contents.on("will-attach-webview", event => event.preventDefault());
+		contents.on("before-mouse-event", (event) => {
+			if (this.active !== active || active.view !== view) return;
+			if (!active.interacting) event.preventDefault();
+		});
+		contents.on("before-input-event", (event, input) => {
+			if (this.active !== active || active.view !== view) return;
+			if (!active.interacting && (input.type === "keyDown" || input.type === "rawKeyDown" || input.type === "keyUp")) event.preventDefault();
+		});
+		contents.on("did-navigate", () => this.publishNavigation(active));
+		contents.on("did-navigate-in-page", () => this.publishNavigation(active));
+		contents.on("did-finish-load", () => this.publishNavigation(active));
 		contents.on("console-message", (event) => {
 			if (this.active !== active || active.view !== view || event.level !== "error" || !/^Uncaught\b/.test(event.message)) return;
 			this.fail(active, `画框运行失败：${event.message}`);
@@ -301,13 +357,19 @@ export class DesignPreviewManager {
 	private resource(input: string): { type: string; body: string } | null {
 		const active = this.active;
 		if (!active?.compiled || !active.page) return null;
-		if (input === active.page) return { type: "text/html; charset=utf-8", body: HTML };
-		const base = active.page.slice(0, -"index.html".length);
-		if (input === `${base}frame.js`) return { type: "text/javascript; charset=utf-8", body: active.compiled.js };
-		if (input === `${base}frame.css`) return { type: "text/css; charset=utf-8", body: active.compiled.css };
+		let url: URL;
+		let page: URL;
+		try {
+			url = new URL(input);
+			page = new URL(active.page);
+		} catch { return null; }
+		if (url.protocol !== page.protocol || url.host !== page.host) return null;
+		if (url.pathname === page.pathname) return { type: "text/html; charset=utf-8", body: HTML };
+		const base = page.pathname.slice(0, -"index.html".length);
+		if (url.pathname === `${base}frame.js`) return { type: "text/javascript; charset=utf-8", body: active.compiled.js };
+		if (url.pathname === `${base}frame.css`) return { type: "text/css; charset=utf-8", body: active.compiled.css };
 		return null;
 	}
-
 	private async checkUpdates(): Promise<void> {
 		const active = this.active;
 		if (!active?.compiled || this.busy || this.checking || active.queued || active.phase !== "ready") return;
@@ -318,6 +380,40 @@ export class DesignPreviewManager {
 		} catch (error) {
 			this.fail(active, error);
 		} finally { this.checking = false; }
+	}
+
+	private navigate(active: Preview, action: "back" | "forward" | "home" | "reload"): void {
+		if (this.active !== active || active.phase !== "ready") return;
+		const view = active.view;
+		if (!view || view.webContents.isDestroyed()) return;
+		const contents = view.webContents;
+		try {
+			if (action === "back") { if (contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack(); }
+			else if (action === "forward") { if (contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward(); }
+			else if (action === "reload") contents.reload();
+			else if (active.page) void contents.loadURL(active.page).catch((error) => { if (this.active === active) this.fail(active, error); });
+		} catch (error) { this.fail(active, error); }
+	}
+
+	private publishNavigation(active: Preview): void {
+		const view = active.view;
+		if (this.active !== active || !view || active.phase !== "ready" || view.webContents.isDestroyed()
+			|| this.win.isDestroyed() || this.win.webContents.isDestroyed()) return;
+		let path = "/";
+		try {
+			const url = new URL(view.webContents.getURL());
+			const hash = url.hash.startsWith("#") ? url.hash.slice(1) : "";
+			if (hash.startsWith("/")) path = hash.slice(0, 300);
+		} catch { /* 地址不可解析时显示首页 */ }
+		let canGoBack = false;
+		let canGoForward = false;
+		try {
+			const history = view.webContents.navigationHistory;
+			canGoBack = history.canGoBack();
+			canGoForward = history.canGoForward();
+		} catch { /* 历史不可用时保持禁用 */ }
+		const navigation: DesignPreviewNavigation = { owner: active.owner, path, canGoBack, canGoForward };
+		this.win.webContents.send(DESIGN_PREVIEW_CHANNELS.navigation, navigation);
 	}
 
 	private fail(active: Preview, error: unknown): void {
@@ -331,6 +427,7 @@ export class DesignPreviewManager {
 		active.phase = state.phase;
 		this.layout();
 		this.win.webContents.send(DESIGN_PREVIEW_CHANNELS.state, state);
+		if (state.phase === "ready") this.publishNavigation(active);
 	}
 
 	private layout(): void {
@@ -347,10 +444,12 @@ export class DesignPreviewManager {
 		const availableWidth = clamp(bounds.x + bounds.width, width) - left;
 		const availableHeight = clamp(bounds.y + bounds.height, height) - top;
 		if (availableWidth <= 0 || availableHeight <= 0) { this.cancelPick(); view.setVisible(false); return; }
-		const factor = Math.min(1, availableWidth / compiled.width, availableHeight / compiled.height);
+		const baseWidth = active.viewport?.width ?? compiled.width;
+		const baseHeight = active.viewport?.height ?? compiled.height;
+		const factor = Math.min(1, availableWidth / baseWidth, availableHeight / baseHeight);
 		const zoom = Math.max(.01, factor);
-		const w = Math.max(1, Math.min(availableWidth, Math.round(compiled.width * zoom)));
-		const h = Math.max(1, Math.min(availableHeight, Math.round(compiled.height * zoom)));
+		const w = Math.max(1, Math.min(availableWidth, Math.round(baseWidth * zoom)));
+		const h = Math.max(1, Math.min(availableHeight, Math.round(baseHeight * zoom)));
 		view.setBounds({ x: left + Math.round((availableWidth - w) / 2), y: top + Math.round((availableHeight - h) / 2), width: w, height: h });
 		if (Math.abs(view.webContents.getZoomFactor() - zoom) > .001) view.webContents.setZoomFactor(zoom);
 		view.setVisible(true);

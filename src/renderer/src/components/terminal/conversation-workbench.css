@@ -1,22 +1,13 @@
 /* 正文与输入沿同一阅读轴；状态放在操作附近，工具面板保持独立。 */
 .fw-session-workbench {
 	--fw-session-gutter: clamp(16px, 4cqi, 48px);
-	--fw-session-measure: 860px;
+	--fw-session-measure: 800px;
 }
 
-.fw-session-workbench .fw-session-toolbar {
-	gap: 12px;
-	min-height: 58px;
-	padding: 8px 22px;
-	background: var(--color-bg);
-	border-bottom: 1px solid var(--color-border);
-}
-
-.fw-session-context, .fw-session-title-line { display: flex; min-width: 0; align-items: center; gap: 7px; }
-.fw-session-context { margin-bottom: 3px; color: var(--color-muted); font-size: 11.5px; line-height: 16px; }
-.fw-session-project { color: var(--color-fg); font-weight: 530; }
-.fw-session-title-line { gap: 8px; }
-.fw-session-workbench .fw-session-toolbar .fw-page-title { font-size: 14px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
+.fw-session-toolbar { display: flex; min-width: 0; flex: 1; height: 100%; align-items: center; padding-left: 16px; }
+.fw-session-title-line { display: flex; min-width: 0; max-width: 68%; align-items: center; gap: 8px; }
+.fw-session-project { max-width: 16em; color: var(--color-faint); font-size: 11.5px; }
+.fw-session-toolbar .fw-page-title { font-size: 13px; font-weight: 600; line-height: 1.4; letter-spacing: 0; }
 .fw-session-host { max-width: 190px; }
 .fw-session-state {
 	display: inline-flex;
@@ -34,9 +25,9 @@
 .fw-session-state > span { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
 .fw-session-state[data-state="running"] { color: var(--fw-ink-button); background: color-mix(in srgb, var(--fw-ink-button) 11%, var(--color-term)); }
 .fw-session-state[data-state="waiting"] { color: var(--color-warn); background: var(--color-warn-soft); }
-.fw-session-workbench .fw-session-actions .fw-workbench-button { gap: 6px; border-color: transparent; color: var(--color-muted); }
-.fw-session-workbench .fw-session-actions .fw-workbench-button:hover { color: var(--color-fg); }
-.fw-session-workbench .fw-session-actions .fw-session-tools[aria-expanded="true"] { color: var(--fw-signal); background: color-mix(in srgb, var(--fw-ink-button) 10%, var(--color-term)); }
+.fw-session-actions .fw-workbench-button, .fw-title-tools .fw-title-toggle { gap: 5px; border-radius: 999px; height: 30px; padding-inline: 9px; border: 1px solid var(--color-border); color: var(--color-muted); background: var(--color-panel-2); }
+.fw-title-tools .fw-title-toggle { width: 36px; margin-inline: 4px; }
+.fw-session-actions .fw-workbench-button:hover, .fw-title-tools .fw-title-toggle:hover, .fw-session-actions .fw-session-tools[aria-expanded="true"] { color: var(--color-fg); background: var(--color-border-strong); }
 .fw-session-change-count { border-radius: 4px; padding-inline: 4px; background: var(--color-panel-2); font: 11px/16px var(--font-mono); }
 
 .fw-session-workbench .fw-conversation { container: session / size; }
@@ -44,19 +35,19 @@
 .fw-session-column { width: 100%; max-width: var(--fw-session-measure); margin-inline: auto; }
 .fw-session-workbench .fw-composer-dock { padding: 12px calc(var(--fw-session-gutter) + 8px) 10px; background: var(--color-bg); }
 .fw-session-workbench .fw-composer {
-	border-radius: 12px;
-	border-color: var(--color-border-strong);
-	background: var(--color-term);
-	box-shadow: 0 8px 30px -14px var(--color-shadow), inset 0 1px 0 var(--color-border);
+	border-radius: 20px;
+	border-color: var(--color-border);
+	background: var(--color-surface-raised);
+	box-shadow: 0 3px 14px -9px var(--color-shadow), inset 0 1px var(--color-highlight);
 	transition: border-color .15s ease, box-shadow .15s ease;
 }
-.fw-session-workbench .fw-composer:focus-within { border-color: color-mix(in srgb, var(--fw-ink-button) 65%, var(--color-border-strong)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--fw-ink-button) 7%, transparent), 0 8px 30px -14px var(--color-shadow); }
-.fw-session-workbench .fw-composer textarea { min-height: 66px; font-size: 13px; }
+.fw-session-workbench .fw-composer:focus-within { border-color: var(--color-border-strong); box-shadow: 0 4px 18px -10px var(--color-shadow); }
+.fw-session-workbench .fw-composer textarea { min-height: 36px; font-size: 14px; }
 .fw-composer textarea::placeholder { color: var(--color-faint); }
 .fw-composer-hints { display: flex; justify-content: space-between; gap: 8px; padding: 9px 3px 0; color: var(--color-faint); font-size: 10px; }
 .fw-composer-hints kbd { font: inherit; color: var(--color-muted); }
-.fw-session-workbench .fw-composer-action { width: 34px; border-radius: 7px; }
-.fw-composer-action:disabled { opacity: .45; }
+.fw-session-workbench .fw-composer-action { width: 32px; height: 32px; border-radius: 50%; }
+.fw-session-workbench .fw-composer-action:disabled { opacity: 1; color: var(--color-faint); background: var(--color-panel-2); }
 .fw-session-workbench .fw-composer-tools { margin: 0 9px; padding-inline: 0; }
 .fw-session-workbench .fw-composer-stop {
 	padding-inline: 0;
@@ -141,30 +132,28 @@
 	box-shadow: inset 0 1px var(--color-border);
 }
 .fw-session-empty h2 { margin-bottom: 5px; font-size: clamp(22px, 2.7vw, 31px); font-weight: 690; line-height: 1.3; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.fw-session-empty-path { color: var(--color-faint); font: 11px/1.55 var(--font-mono); }
 
 /* 空白本地会话；窄高视口保留可滚动的引导和底部输入。 */
 .fw-session-scroll-empty { display: flex; flex-direction: column; }
 .fw-session-scroll-empty > .fw-session-column { margin-block: auto; }
-.fw-session-start { width: 100%; max-width: 720px; padding: 0; }
-.fw-session-eyebrow { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; color: var(--color-muted); font-size: 11.5px; }
-.fw-session-eyebrow svg { color: var(--fw-signal); }
-.fw-session-start h2 { margin-bottom: 5px; font-size: clamp(25px, 4cqi, 36px); font-weight: 650; }
-.fw-session-intro { font-size: 13px; line-height: 1.65; }
-.fw-session-starters { display: flex; flex-wrap: wrap; gap: 7px; margin-block: 16px 10px; }
-.fw-session-starter { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-panel-1); color: var(--color-fg); font-size: 12px; font-weight: 550; }
-.fw-session-starter > svg { flex: none; color: var(--color-muted); }
-.fw-session-starter:hover { background: var(--color-panel-2); border-color: var(--color-border-strong); }
-.fw-session-starter:focus-visible { outline: 2px solid var(--fw-signal); outline-offset: 2px; }
-.fw-session-start .fw-session-empty-path { display: flex; align-items: center; gap: 6px; max-width: 100%; }
-.fw-session-start .fw-session-empty-path > span { min-width: 0; }
+.fw-session-start { width: 100%; max-width: none; padding: 0; }
+.fw-session-start h2 { margin-bottom: 4px; font-size: 24px; font-weight: 600; line-height: 1.4; letter-spacing: -.02em; }
+.fw-session-intro { font-size: 12px; line-height: 1.6; }
+.fw-start-options { position: relative; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.fw-start-options > div { max-width: 100%; position: static; }
+.fw-start-options .fw-picker-trigger { background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: 8px; padding-inline: 9px; height: 30px; font-size: 12px; }
+.fw-start-options .fw-picker-trigger:hover, .fw-start-options .fw-picker-trigger[aria-expanded="true"] { border-color: var(--color-border-strong); }
+.fw-start-options .fw-picker-panel { width: min(390px, 100%); max-height: min(280px, 32cqh); border-radius: 12px; overflow-wrap: anywhere; }
+.fw-conversation[data-session-starter] .fw-composer-hints { display: none; }
+.fw-conversation[data-session-starter] .fw-composer-options .fw-picker-panel { width: min(240px, 70cqi); }
 
 .fw-session-texture { position: absolute; inset: 0; pointer-events: none; mask-image: radial-gradient(ellipse 70% 57% at 50% 47%, #000, transparent 100%); }
-.fw-session-texture::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--fw-ink-button) 70%, var(--color-fg)); opacity: .19; mask: url("./session-texture.svg") center repeat; }
-:root[data-theme="light"] .fw-session-texture::before { opacity: .14; }
+.fw-session-texture::before { content: ""; position: absolute; inset: 0; background: linear-gradient(115deg, #4275b0, #39998d 45%, #bc9150); opacity: .22; mask: url("./session-texture.svg") center / 150px auto repeat; }
+:root[data-theme="light"] .fw-session-texture::before { opacity: .15; }
 :root:is([data-session-texture="off"], [data-contrast="high"]) .fw-session-texture { display: none; }
-.fw-session-workbench .fw-conversation[data-session-starter] { --fw-session-measure: 720px; }
-.fw-conversation[data-session-starter] .fw-composer { border-radius: 20px; background: var(--color-surface-raised); }
+.fw-session-workbench .fw-conversation[data-session-starter] { --fw-session-measure: 672px; }
+.fw-conversation[data-session-starter] .fw-session-column { gap: 0; }
+.fw-conversation[data-session-starter] .fw-composer-dock { padding-top: 6px; }
 .fw-conversation[data-session-starter] .fw-composer-tools :is(.fw-picker-trigger, .fw-model-trigger, .fw-composer-action) { border-radius: 999px; }
 
 @container session (min-height: 525px) {
@@ -193,9 +182,9 @@
 	grid-template-columns: minmax(0, 1fr);
 	gap: 8px;
 	padding: 9px 14px;
-	border: 1px solid color-mix(in srgb, var(--fw-ink-button) 18%, var(--color-border));
-	border-radius: 14px 14px 5px 14px;
-	background: color-mix(in srgb, var(--fw-ink-button) 8%, var(--color-term));
+	border: 1px solid var(--color-border);
+	border-radius: 16px;
+	background: var(--color-surface-raised);
 	font-size: 14px;
 	line-height: 1.65;
 	overflow-wrap: anywhere;
@@ -261,8 +250,8 @@
 .fw-console-tabs button:focus-visible { outline: 2px solid var(--fw-ink-button); outline-offset: -4px; border-radius: 6px; }
 
 @media (max-width: 1080px) {
-	.fw-session-workbench .fw-session-actions { gap: 3px; }
-	.fw-session-workbench .fw-session-actions .fw-workbench-button { padding-inline: 8px; }
+	.fw-session-actions { gap: 3px; }
+	.fw-session-actions .fw-workbench-button { padding-inline: 8px; }
 	.fw-session-host { max-width: 100px; }
 }
 

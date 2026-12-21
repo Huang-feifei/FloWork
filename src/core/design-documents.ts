@@ -12,9 +12,11 @@
  * - 新建设计只独占创建自己的 `.vetd` 目录，同名时绝不覆盖；
  * - 不信任 manifest 之外的 `frame.file`：只接受 manifest 中通过格式校验的相对 TSX 路径。
  */
-import { lstat, mkdir, open, opendir, realpath, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { unzipSync, zipSync } from "fflate";
+import { lstat, mkdir, open, opendir, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import type { DesignDocument, DesignFrame, DesignViewport } from "@shared/design";
+import type { DesignAnnotation, DesignDocument, DesignFrame, DesignVersionSummary, DesignViewport } from "@shared/design";
 import type { Project } from "@shared/protocol";
 
 /** manifest 最多 2 MB；正常设计文档在几十 KB 量级。 */
@@ -836,4 +838,315 @@ export async function readDesignThumbnail(root: unknown, name: unknown, snapshot
 	const mime = snapshotMime(buffer);
 	if (!mime) throw new Error("快照不是有效的 PNG/JPEG 图片数据");
 	return { dataUrl: `data:${mime};base64,${buffer.toString("base64")}` };
+}
+
+const DESIGN_VERSIONS_DIR = ".snapshots/design-versions";
+const DESIGN_VERSION_SCOPES = ["DESIGN.md", "theme.css", "design.json", "annotations.json", "frames", "components", "TEMPLATE-LICENSE.txt"] as const;
+const MAX_DESIGN_VERSIONS = 20;
+const MAX_VERSION_FILES = 500;
+const MAX_VERSION_BYTES = 64 * 1024 * 1024;
+const VERSION_ID_RE = /^v-[A-Za-z0-9_-]{4,80}$/;
+
+async function ensureDesignVersionsRoot(dirReal: string): Promise<string> {
+	const snapshots = join(dirReal, ".snapshots");
+	let entry;
+	try { entry = await lstat(snapshots); } catch (error) {
+		if (!isMissingFile(error)) throw error;
+	}
+	if (entry) {
+		if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error(".snapshots 必须是设计目录内的真实目录");
+		const real = await realpath(snapshots);
+		if (!isInside(dirReal, real) || !sameResolvedPath(real, snapshots)) throw new Error(".snapshots 不在设计目录内");
+	} else {
+		await mkdir(snapshots, { recursive: true });
+	}
+	const versions = join(snapshots, "design-versions");
+	entry = await lstat(versions).catch((error: unknown) => {
+		if (isMissingFile(error)) return null;
+		throw error;
+	});
+	if (entry) {
+		if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error("设计版本目录无效");
+		const real = await realpath(versions);
+		if (!isInside(dirReal, real) || !sameResolvedPath(real, versions)) throw new Error("设计版本目录不在设计目录内");
+	} else {
+		await mkdir(versions, { recursive: true });
+	}
+	return versions;
+}
+
+async function listDesignVersionFiles(baseDir: string): Promise<string[]> {
+	const files: string[] = [];
+	let bytes = 0;
+	const visit = async (relPath: string): Promise<void> => {
+		const abs = join(baseDir, ...relPath.split("/"));
+		let entry;
+		try { entry = await lstat(abs); } catch (error) {
+			if (isMissingFile(error)) return;
+			throw error;
+		}
+		if (entry.isSymbolicLink()) throw new Error(`设计目录内的文件不能是符号链接：${relPath}`);
+		if (entry.isDirectory()) {
+			for await (const child of await opendir(abs)) await visit(`${relPath}/${child.name}`);
+			return;
+		}
+		if (!entry.isFile()) throw new Error(`设计目录内包含不支持的文件：${relPath}`);
+		if (files.length >= MAX_VERSION_FILES) throw new Error("设计目录文件过多，无法保存版本");
+		if (entry.size > MAX_VERSION_BYTES || (bytes += entry.size) > MAX_VERSION_BYTES) throw new Error("设计源码体积过大，无法保存版本");
+		files.push(relPath);
+	};
+	for (const scope of DESIGN_VERSION_SCOPES) await visit(scope);
+	return files;
+}
+
+function parseVersionMetadata(raw: string, id: string): DesignVersionSummary | null {
+	try {
+		const value = JSON.parse(raw) as Partial<DesignVersionSummary>;
+		if (value.id !== id || typeof value.label !== "string" || typeof value.createdAt !== "number" || typeof value.fileCount !== "number") return null;
+		return { id, label: value.label.slice(0, 120), createdAt: value.createdAt, fileCount: value.fileCount };
+	} catch { return null; }
+}
+
+export async function listDesignVersions(root: unknown, name: unknown): Promise<DesignVersionSummary[]> {
+	const dirReal = await resolveDesignDir(root, name);
+	const versionsRoot = join(dirReal, DESIGN_VERSIONS_DIR);
+	let entries;
+	try { entries = await readdir(versionsRoot, { withFileTypes: true }); } catch (error) {
+		if (isMissingFile(error)) return [];
+		throw error;
+	}
+	const out: DesignVersionSummary[] = [];
+	for (const entry of entries) {
+		if (!entry.isDirectory() || !VERSION_ID_RE.test(entry.name)) continue;
+		const dir = join(versionsRoot, entry.name);
+		try {
+			const meta = parseVersionMetadata((await readBoundedRegularFile(dir, "metadata.json", 32 * 1024)).toString("utf8"), entry.name);
+			if (meta) out.push(meta);
+		} catch { /* 跳过损坏的版本记录 */ }
+	}
+	return out.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+export async function saveDesignVersion(root: unknown, name: unknown, rawLabel?: unknown): Promise<{ versions: DesignVersionSummary[]; saved: DesignVersionSummary }> {
+	const dirReal = await resolveDesignDir(root, name);
+	const files = await listDesignVersionFiles(dirReal);
+	if (files.length === 0) throw new Error("设计目录没有可保存的文件");
+	const label = typeof rawLabel === "string" && rawLabel.trim() ? rawLabel.trim().slice(0, 80) : new Date().toLocaleString("zh-CN", { hour12: false });
+	const versionsRoot = await ensureDesignVersionsRoot(dirReal);
+	const id = `v-${Date.now()}-${randomBytes(2).toString("hex")}`;
+	const target = join(versionsRoot, id);
+	await mkdir(target, { recursive: true });
+	for (const relPath of files) {
+		const bytes = await readBoundedRegularFile(dirReal, relPath, MAX_VERSION_BYTES);
+		const file = join(target, ...relPath.split("/"));
+		await mkdir(join(file, ".."), { recursive: true });
+		await writeFile(file, bytes);
+	}
+	const saved: DesignVersionSummary = { id, label, createdAt: Date.now(), fileCount: files.length };
+	await writeFile(join(target, "metadata.json"), JSON.stringify(saved), "utf8");
+	const versions = await listDesignVersions(root, name);
+	for (const old of versions.slice(MAX_DESIGN_VERSIONS)) {
+		await rm(join(versionsRoot, old.id), { recursive: true, force: true });
+	}
+	return { saved, versions: await listDesignVersions(root, name) };
+}
+
+export async function restoreDesignVersion(root: unknown, name: unknown, rawId: unknown): Promise<{ versions: DesignVersionSummary[]; safetyVersionId: string | null }> {
+	const id = typeof rawId === "string" ? rawId : "";
+	if (!VERSION_ID_RE.test(id)) throw new Error("无效的设计版本标识");
+	const dirReal = await resolveDesignDir(root, name);
+	const versionsRoot = join(dirReal, DESIGN_VERSIONS_DIR);
+	const versionDir = join(versionsRoot, id);
+	let entry;
+	try { entry = await lstat(versionDir); } catch (error) {
+		if (isMissingFile(error)) throw new Error("设计版本不存在");
+		throw error;
+	}
+	if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error("设计版本目录无效");
+	const real = await realpath(versionDir);
+	if (!isInside(dirReal, real) || !sameResolvedPath(real, versionDir)) throw new Error("设计版本目录不在设计目录内");
+	const meta = parseVersionMetadata((await readBoundedRegularFile(versionDir, "metadata.json", 32 * 1024)).toString("utf8"), id);
+	if (!meta) throw new Error("设计版本记录已损坏");
+	const files = await listDesignVersionFiles(versionDir);
+	if (files.length === 0) throw new Error("设计版本没有可恢复的文件");
+	let safetyVersionId: string | null = null;
+	try { safetyVersionId = (await saveDesignVersion(root, name, "恢复前自动备份")).saved.id; } catch { /* 当前目录不可读时仍允许恢复 */ }
+	const existing = await listDesignVersionFiles(dirReal);
+	for (const relPath of existing) await rm(join(dirReal, ...relPath.split("/")), { force: true });
+	for (const scope of ["frames", "components"]) {
+		const dir = join(dirReal, scope);
+		if (await lstat(dir).then((item) => item.isDirectory() && !item.isSymbolicLink()).catch(() => false)) await rm(dir, { recursive: true, force: true });
+	}
+	for (const relPath of files) {
+		const bytes = await readBoundedRegularFile(versionDir, relPath, MAX_VERSION_BYTES);
+		const target = join(dirReal, ...relPath.split("/"));
+		await mkdir(join(target, ".."), { recursive: true });
+		await writeFile(target, bytes);
+	}
+	return { versions: await listDesignVersions(root, name), safetyVersionId };
+}
+
+const ANNOTATIONS_FILE = "annotations.json";
+const MAX_ANNOTATIONS = 200;
+const MAX_ANNOTATION_TEXT = 2000;
+
+async function readAnnotationsFile(dirReal: string): Promise<DesignAnnotation[]> {
+	const file = join(dirReal, ANNOTATIONS_FILE);
+	try {
+		const entry = await lstat(file);
+		if (entry.isSymbolicLink() || !entry.isFile()) throw new Error("annotations.json 不能是链接或目录");
+		const raw = JSON.parse((await readBoundedRegularFile(dirReal, ANNOTATIONS_FILE, 256 * 1024)).toString("utf8")) as { annotations?: unknown };
+		if (!Array.isArray(raw.annotations)) return [];
+		return raw.annotations.filter((item): item is DesignAnnotation => !!item && typeof item === "object"
+			&& typeof (item as DesignAnnotation).id === "string" && typeof (item as DesignAnnotation).text === "string"
+			&& typeof (item as DesignAnnotation).createdAt === "number" && typeof (item as DesignAnnotation).resolved === "boolean"
+			&& typeof (item as DesignAnnotation).x === "number" && typeof (item as DesignAnnotation).y === "number"
+			&& ((item as DesignAnnotation).frameId === null || typeof (item as DesignAnnotation).frameId === "string")).slice(0, MAX_ANNOTATIONS);
+	} catch (error) {
+		if (isMissingFile(error)) return [];
+		throw error;
+	}
+}
+
+async function writeAnnotationsFile(dirReal: string, annotations: DesignAnnotation[]): Promise<void> {
+	const file = join(dirReal, ANNOTATIONS_FILE);
+	const entry = await lstat(file).catch((error: unknown) => { if (isMissingFile(error)) return null; throw error; });
+	if (entry && (entry.isSymbolicLink() || !entry.isFile())) throw new Error("annotations.json 不能是链接或目录");
+	await writeFile(file, `${JSON.stringify({ version: 1, annotations }, null, "\t")}\n`, "utf8");
+}
+
+function validAnnotationText(raw: unknown): string {
+	if (typeof raw !== "string") throw new Error("批注内容必须是文本");
+	const text = raw.trim();
+	if (!text || text.length > MAX_ANNOTATION_TEXT) throw new Error("批注内容需为 1–2000 个字符");
+	return text;
+}
+
+export async function listDesignAnnotations(root: unknown, name: unknown): Promise<DesignAnnotation[]> {
+	return readAnnotationsFile(await resolveDesignDir(root, name));
+}
+
+export async function addDesignAnnotation(root: unknown, name: unknown, input: unknown): Promise<DesignAnnotation[]> {
+	const dirReal = await resolveDesignDir(root, name);
+	const raw = input && typeof input === "object" ? input as Record<string, unknown> : {};
+	const text = validAnnotationText(raw.text);
+	const frameId = raw.frameId === undefined || raw.frameId === null ? null : typeof raw.frameId === "string" && raw.frameId.length <= 128 ? raw.frameId : null;
+	if (raw.frameId !== undefined && raw.frameId !== null && frameId === null) throw new Error("无效的画框标识");
+	const x = typeof raw.x === "number" && Number.isFinite(raw.x) ? Math.max(0, Math.min(1, raw.x)) : 0.5;
+	const y = typeof raw.y === "number" && Number.isFinite(raw.y) ? Math.max(0, Math.min(1, raw.y)) : 0.5;
+	const annotations = await readAnnotationsFile(dirReal);
+	if (annotations.length >= MAX_ANNOTATIONS) throw new Error(`设计批注最多 ${MAX_ANNOTATIONS} 条`);
+	const annotation: DesignAnnotation = { id: `a-${Date.now()}-${randomBytes(2).toString("hex")}`, frameId, x, y, text, createdAt: Date.now(), resolved: false };
+	annotations.push(annotation);
+	await writeAnnotationsFile(dirReal, annotations);
+	return annotations;
+}
+
+export async function updateDesignAnnotation(root: unknown, name: unknown, id: unknown, patch: unknown): Promise<DesignAnnotation[]> {
+	const dirReal = await resolveDesignDir(root, name);
+	if (typeof id !== "string" || !id) throw new Error("无效的批注标识");
+	const annotations = await readAnnotationsFile(dirReal);
+	const index = annotations.findIndex((item) => item.id === id);
+	if (index < 0) throw new Error("批注不存在");
+	const current = annotations[index];
+	if (!current) throw new Error("批注不存在");
+	const raw = patch && typeof patch === "object" ? patch as Record<string, unknown> : {};
+	const next: DesignAnnotation = { ...current };
+	if (raw.text !== undefined) next.text = validAnnotationText(raw.text);
+	if (raw.resolved !== undefined) next.resolved = raw.resolved === true;
+	annotations[index] = next;
+	await writeAnnotationsFile(dirReal, annotations);
+	return annotations;
+}
+
+export async function removeDesignAnnotation(root: unknown, name: unknown, id: unknown): Promise<DesignAnnotation[]> {
+	const dirReal = await resolveDesignDir(root, name);
+	if (typeof id !== "string" || !id) throw new Error("无效的批注标识");
+	const annotations = await readAnnotationsFile(dirReal);
+	const next = annotations.filter((item) => item.id !== id);
+	if (next.length === annotations.length) throw new Error("批注不存在");
+	await writeAnnotationsFile(dirReal, next);
+	return next;
+}
+
+const MAX_EXPORT_BYTES = 32 * 1024 * 1024;
+const EXPORT_ROOT_FILES = new Set(["design.json", "DESIGN.md", "theme.css", "annotations.json", "TEMPLATE-LICENSE.txt"]);
+
+function validArchivePath(raw: string): string {
+	if (!raw || raw.includes("\\") || raw.includes("\0") || raw.startsWith("/")) throw new Error(`压缩包包含非法路径：${raw}`);
+	const parts = raw.split("/");
+	if (parts.some((part) => !part || part === "." || part === "..")) throw new Error(`压缩包包含非法路径：${raw}`);
+	if (parts[0] === ".snapshots" || parts[0] === "metadata.json") throw new Error(`压缩包包含不允许的文件：${raw}`);
+	if (EXPORT_ROOT_FILES.has(raw)) return raw;
+	if ((parts[0] === "frames" || parts[0] === "components") && parts.length >= 2) return raw;
+	throw new Error(`压缩包包含不允许的文件：${raw}`);
+}
+
+/** 导出设计源码为 .vetdz（zip）分享包；不包含 .snapshots。 */
+export async function exportDesignArchive(root: unknown, name: unknown): Promise<{ filename: string; bytes: number; dataBase64: string }> {
+	const dirReal = await resolveDesignDir(root, name);
+	const safeName = assertDesignName(name);
+	const files = await listDesignVersionFiles(dirReal);
+	if (!files.includes("design.json")) throw new Error("设计目录缺少 design.json，无法导出");
+	const entries: Record<string, Uint8Array> = {};
+	for (const relPath of files) {
+		const bytes = await readBoundedRegularFile(dirReal, relPath, MAX_VERSION_BYTES);
+		entries[relPath] = new Uint8Array(bytes);
+	}
+	const zipped = zipSync(entries, { level: 6 });
+	if (zipped.length > MAX_EXPORT_BYTES) throw new Error("设计导出包超过 32 MB 上限");
+	return { filename: `${safeName}.vetdz`, bytes: zipped.length, dataBase64: Buffer.from(zipped).toString("base64") };
+}
+
+/** 导入 .vetdz 分享包：校验路径/大小后独占创建目标设计，不覆盖同名设计。 */
+export async function importDesignArchive(root: unknown, inputName: unknown, rawBase64: unknown): Promise<{ name: string; frameId: string }> {
+	const rootReal = await resolveProjectRoot(root);
+	const name = normalizeNewDesignName(inputName);
+	if (typeof rawBase64 !== "string" || !rawBase64) throw new Error("缺少导入文件内容");
+	let compressed: Buffer;
+	try { compressed = Buffer.from(rawBase64, "base64"); } catch { throw new Error("导入文件不是有效的 .vetdz 压缩包"); }
+	if (compressed.length === 0 || compressed.length > MAX_EXPORT_BYTES) throw new Error("导入包为空或超过 32 MB 上限");
+	let total = 0;
+	let count = 0;
+	let extracted: Record<string, Uint8Array>;
+	try {
+		extracted = unzipSync(new Uint8Array(compressed), {
+			filter: (file) => {
+				if (file.name.endsWith("/")) return false;
+				const safePath = validArchivePath(file.name);
+				count += 1;
+				if (count > MAX_VERSION_FILES) throw new Error("压缩包文件过多");
+				if (file.originalSize > MAX_VERSION_BYTES || (total += file.originalSize) > MAX_VERSION_BYTES) throw new Error("压缩包解压后体积超过 64 MB 上限");
+				return safePath.length > 0;
+			},
+		});
+	} catch (error) {
+		if (error instanceof Error && /压缩包|上限/.test(error.message)) throw error;
+		throw new Error("导入文件不是有效的 .vetdz 压缩包");
+	}
+	if (!extracted["design.json"]) throw new Error("导入包缺少 design.json");
+	for (const relPath of Object.keys(extracted)) validArchivePath(relPath);
+	const dirAbs = join(rootReal, name);
+	if (!isInside(rootReal, dirAbs) || relative(rootReal, dirAbs).split(sep).includes("..")) throw new Error(`设计目录不在项目目录内：${name}`);
+	try { await mkdir(dirAbs); } catch (error) {
+		if (isErrnoCode(error, "EEXIST")) throw new Error(`设计已存在，请换一个名称：${name}`);
+		throw error;
+	}
+	let dirReal: string;
+	try {
+		dirReal = await realpath(dirAbs);
+		if (!isInside(rootReal, dirReal) || !sameResolvedPath(dirReal, dirAbs)) throw new Error(`设计目录路径校验失败：${name}`);
+		for (const [relPath, data] of Object.entries(extracted)) {
+			const target = join(dirReal, ...relPath.split("/"));
+			if (!isInside(dirReal, target)) throw new Error(`压缩包路径不在设计目录内：${relPath}`);
+			await mkdir(join(target, ".."), { recursive: true });
+			await writeFile(target, data, { flag: "wx" });
+		}
+		const doc = await readDesignDocument(rootReal, name);
+		return { name, frameId: doc.frames[0]?.id ?? "home" };
+	} catch (error) {
+		await cleanupNewDesignDir(rootReal, dirAbs);
+		if (error instanceof Error && /manifest|design.json|画框/.test(error.message)) throw new Error(`导入的设计文档无效：${error.message}`);
+		throw error;
+	}
 }

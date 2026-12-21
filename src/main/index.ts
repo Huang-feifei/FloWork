@@ -7,6 +7,7 @@ import appPackage from "../../package.json";
 import { windowColor } from "@shared/window-colors";
 import { Backend } from "../core/backend";
 import { BrowserManager } from "./browser";
+import { RemoteDesktopController } from "./remote-desktop";
 import { registerDesignPreviewScheme } from "./design-preview";
 import { registerIpc, RENDERER_CLIENT_ID } from "./ipc";
 import { logError, logLine, currentLogFile } from "./log";
@@ -80,10 +81,18 @@ function isAppUrl(url: string): boolean {
 // 不让旧版的独立内核发布凭据继承到 Pi / 数据库等子进程。
 delete process.env.FLOWORK_KERNEL_GITHUB_TOKEN;
 
+const remoteDesktop = new RemoteDesktopController();
 const backend = new Backend({
 	shell: "electron",
 	version: app.getVersion(),
 	spawnWorker: spawnUtilityWorker,
+	remoteStaticDir: join(app.getAppPath(), "resources/remote-pwa"),
+	remoteDesktop: {
+		supported: remoteDesktop.supported,
+		captureScreen: () => remoteDesktop.capture(),
+		injectInput: (event) => remoteDesktop.inject(event),
+		dispose: () => remoteDesktop.dispose(),
+	},
 	piVersion: appPackage.dependencies["@earendil-works/pi-coding-agent"],
 	pickFolder: async () => {
 		const options = { properties: ["openDirectory" as const] };

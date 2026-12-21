@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+	<meta name="theme-color" content="#111014">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+	<meta name="apple-mobile-web-app-title" content="FloWork">
+	<title>FloWork 远程</title>
+	<link rel="manifest" href="/manifest.webmanifest">
+	<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+	<div id="app">
+		<div id="screen-pair" class="screen pair-screen">
+			<div class="pair-card">
+				<div class="brand"><span class="brand-mark">✻</span><span>FloWork 远程</span></div>
+				<h1>连接这台电脑</h1>
+				<p class="hint">在电脑上打开「设置 → 远程连接」，输入一次性连接码和密码。只应与自己的电脑配对。</p>
+				<label>连接码<input id="pair-code" inputmode="numeric" autocomplete="one-time-code" placeholder="8 位连接码" maxlength="12"></label>
+				<label>密码<input id="pair-password" type="password" inputmode="numeric" autocomplete="off" placeholder="6 位密码" maxlength="12"></label>
+				<label>设备名称<input id="pair-name" placeholder="例如：我的手机" maxlength="60"></label>
+				<button id="pair-submit" class="btn primary full">连接电脑</button>
+				<p id="pair-error" class="error" role="alert"></p>
+				<p class="fine">局域网请只在可信 Wi-Fi 下使用；通过 HTTPS 中继连接时会自动启用端到端加密。关闭电脑或解除配对后手机立即失去访问。</p>
+			</div>
+		</div>
+
+		<div id="screen-main" class="screen main-screen hidden">
+			<header class="topbar">
+				<div class="topbar-title"><span class="brand-mark small">✻</span><span>FloWork 远程</span></div>
+				<div class="topbar-meta"><span id="conn-dot" class="dot"></span><span id="device-name"></span><button id="files-btn" class="link-btn hidden" type="button">文件</button><button id="notify-btn" class="link-btn hidden" type="button">通知</button><button id="desktop-btn" class="link-btn hidden" type="button">桌面</button><button id="unpair" class="link-btn" type="button">断开本机</button></div>
+			</header>
+			<main id="content" class="content"></main>
+			<div id="toast" class="toast hidden" role="status"></div>
+		</div>
+	</div>
+	<script src="/e2e.js"></script>
+	<script src="/app.js" type="module"></script>
+</body>
+</html>

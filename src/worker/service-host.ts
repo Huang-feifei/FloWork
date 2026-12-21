@@ -88,6 +88,12 @@ export class ServiceHost {
 			}
 			case "test_model":
 				return this.testModel(command.provider, command.modelId);
+			case "optimize_prompt":
+				return this.optimizePrompt(command.provider, command.modelId, command.prompt);
+			case "generate_text":
+				return this.generateText(command.provider, command.modelId, command.systemPrompt, command.prompt, command.maxTokens);
+			case "generate_commit_message":
+				return this.generateCommitMessage(command.provider, command.modelId, command.diff);
 			case "get_config_file":
 				return this.readConfig(command.name);
 			case "save_config_file":
@@ -225,6 +231,77 @@ export class ServiceHost {
 		} catch (error) {
 			return { ok: false, latencyMs: Date.now() - started, error: error instanceof Error ? error.message : String(error) };
 		}
+	}
+
+	private async optimizePrompt(provider: string, modelId: string, input: string): Promise<{ prompt: string }> {
+		const prompt = input.trim();
+		if (!prompt) throw new Error("请先输入需要优化的提示词。");
+		if (prompt.length > 12000) throw new Error("提示词过长，请精简到 12000 字符以内后再优化。");
+		const runtime = await this.getModelRuntime();
+		const model = runtime.getModel(provider, modelId);
+		if (!model) throw new Error(`找不到模型：${provider}/${modelId}`);
+		const message = await runtime.completeSimple(
+			model,
+			{
+				systemPrompt: "你是提示词优化助手。只改写用户的提示词，不执行任务、不调用工具、不编造项目事实。保持原意、语言、范围和限制条件，使任务目标、约束和验收要求更明确。不要添加用户没有授权的操作。直接输出优化后的提示词正文，不要解释、不要前后缀、不要使用代码块。",
+				messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }],
+			},
+			{ maxTokens: 1800, reasoning: "minimal", signal: AbortSignal.timeout(75_000) },
+		);
+		if (message.stopReason === "error" || message.stopReason === "aborted") {
+			throw new Error(message.errorMessage || (message.stopReason === "aborted" ? "提示词优化已取消或超时。" : "模型调用失败。"));
+		}
+		let text = message.content.map((block) => block.type === "text" ? block.text : "").join("").trim();
+		const fenced = /^```(?:[a-zA-Z0-9_-]+)?\n([\s\S]*?)\n```$/.exec(text);
+		if (fenced?.[1]) text = fenced[1].trim();
+		if (!text) throw new Error("模型没有返回优化后的提示词。");
+		return { prompt: text.slice(0, 12000) };
+	}
+
+	private async generateText(provider: string, modelId: string, systemPrompt: string, input: string, rawMaxTokens?: number): Promise<{ text: string }> {
+		if (typeof systemPrompt !== "string" || !systemPrompt.trim() || systemPrompt.length > 10_000) throw new Error("系统提示词需为 1–10000 个字符。");
+		const prompt = typeof input === "string" ? input.trim() : "";
+		if (!prompt || prompt.length > 30_000) throw new Error("输入内容需为 1–30000 个字符。");
+		const maxTokens = Number.isFinite(rawMaxTokens) ? Math.max(64, Math.min(4000, Math.floor(Number(rawMaxTokens)))) : 1200;
+		const runtime = await this.getModelRuntime();
+		const model = runtime.getModel(provider, modelId);
+		if (!model) throw new Error(`找不到模型：${provider}/${modelId}`);
+		const message = await runtime.completeSimple(
+			model,
+			{ systemPrompt: systemPrompt.trim(), messages: [{ role: "user", content: [{ type: "text", text: prompt }], timestamp: Date.now() }] },
+			{ maxTokens, reasoning: "minimal", signal: AbortSignal.timeout(90_000) },
+		);
+		if (message.stopReason === "error" || message.stopReason === "aborted") throw new Error(message.errorMessage || (message.stopReason === "aborted" ? "生成已取消或超时。" : "模型调用失败。"));
+		let text = message.content.map((block) => block.type === "text" ? block.text : "").join("").trim();
+		const fenced = /^```(?:[a-zA-Z0-9_-]+)?\n([\s\S]*?)\n```$/.exec(text);
+		if (fenced?.[1]) text = fenced[1].trim();
+		if (!text) throw new Error("模型没有返回内容。");
+		return { text: text.slice(0, 60_000) };
+	}
+
+	private async generateCommitMessage(provider: string, modelId: string, rawDiff: string): Promise<{ message: string }> {
+		const diff = rawDiff.trim();
+		if (!diff) throw new Error("没有可用于生成提交信息的差异。");
+		if (diff.length > 12000) throw new Error("差异过长，请先只暂存本次要提交的文件。");
+		const runtime = await this.getModelRuntime();
+		const model = runtime.getModel(provider, modelId);
+		if (!model) throw new Error(`找不到模型：${provider}/${modelId}`);
+		const message = await runtime.completeSimple(
+			model,
+			{
+				systemPrompt: "根据 Git diff 生成一条清晰准确的提交信息。概括改动及目的，遵循常见提交约定（例如 release、fix、feat、docs），只输出提交信息正文，不要代码围栏、不要解释、不要编造未在差异中出现的内容。优先一条简洁的主题行，必要时加简短正文。",
+				messages: [{ role: "user", content: [{ type: "text", text: `请为以下差异生成提交信息：\n\n${diff}` }], timestamp: Date.now() }],
+			},
+			{ maxTokens: 500, reasoning: "minimal", signal: AbortSignal.timeout(60_000) },
+		);
+		if (message.stopReason === "error" || message.stopReason === "aborted") {
+			throw new Error(message.errorMessage || (message.stopReason === "aborted" ? "生成提交信息已取消或超时。" : "模型调用失败。"));
+		}
+		let text = message.content.map((block) => block.type === "text" ? block.text : "").join("").trim();
+		const fenced = /^```(?:[a-zA-Z0-9_-]+)?\n([\s\S]*?)\n```$/.exec(text);
+		if (fenced?.[1]) text = fenced[1].trim();
+		if (!text) throw new Error("模型没有返回提交信息。");
+		return { message: text.slice(0, 2000) };
 	}
 
 	// ----- 登录流程 -----

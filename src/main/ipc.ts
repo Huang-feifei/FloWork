@@ -1,4 +1,4 @@
-import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, nativeTheme, net, shell } from "electron";
+import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, nativeTheme, net, Notification, shell } from "electron";
 import { join } from "node:path";
 import { APP_UPDATE_CHANNELS, type AppUpdateResult } from "@shared/app-update";
 import { appReleasePage, createAppUpdateChecker } from "./app-update";
@@ -110,6 +110,11 @@ export function registerIpc(
 		if (!manager) throw new Error("请先启用设计实时预览。");
 		return manager.capture(owner);
 	});
+	ipcMain.handle(DESIGN_PREVIEW_CHANNELS.exportPdf, (event, owner: unknown) => {
+		const manager = designs.get(requireAppFrame(event));
+		if (!manager) throw new Error("请先启用设计实时预览。");
+		return manager.exportPdf(owner);
+	});
 	ipcMain.handle(DESIGN_PREVIEW_CHANNELS.pickElement, (event, owner: unknown) => {
 		const manager = designs.get(requireAppFrame(event));
 		if (!manager) throw new Error("请先启用设计实时预览。");
@@ -130,6 +135,14 @@ export function registerIpc(
 		const win = requireAppFrame(event);
 		nativeTheme.themeSource = mode;
 		win.setBackgroundColor(windowColor(nativeTheme.shouldUseDarkColors));
+	});
+
+	ipcMain.handle("flowork:notify:show", (event, payload: unknown) => {
+		requireAppFrame(event);
+		if (!Notification.isSupported() || !payload || typeof payload !== "object") return;
+		const { title, body } = payload as { title?: unknown; body?: unknown };
+		if (typeof title !== "string" || typeof body !== "string" || !title.trim() || !body.trim() || title.length > 120 || body.length > 1000) return;
+		new Notification({ title: title.trim(), body: body.trim() }).show();
 	});
 
 	backend.onPush((push) => {

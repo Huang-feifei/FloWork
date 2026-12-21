@@ -11,6 +11,7 @@ import { askConfirm } from "../ConfirmDialog";
 import { DesignCanvas } from "./DesignCanvas";
 import { DesignFramePreview } from "./DesignFramePreview";
 import { DesignTemplateGallery } from "./DesignTemplateGallery";
+import { DesignVersionDialog } from "./DesignVersionDialog";
 import { useDesignWorkspace } from "../../lib/design-selection";
 import "./design.css";
 
@@ -68,6 +69,8 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 	const [revision, setRevision] = useState(0);
 	const ownedJob = useRef<Creation | null>(null);
 	const [gallery, setGallery] = useState<{ job: Creation; trigger: HTMLButtonElement; mode: "create" | "apply" } | null>(null);
+	const [versionsOpen, setVersionsOpen] = useState(false);
+	const importInput = useRef<HTMLInputElement>(null);
 	const [systemState, setSystemState] = useState<{ templateId: string | null; backupAvailable: boolean; frameCount: number } | null>(null);
 	const creating = useCreation(s => s.jobs.has(projectId));
 	const filesVersion = useApp(s => s.filesVersion);
@@ -99,6 +102,59 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 	const endCreation = (job: Creation) => {
 		if (ownedJob.current === job) ownedJob.current = null;
 		releaseCreation(projectId, job);
+	};
+	const importDesign = async (job: Creation, name: string, dataBase64: string) => {
+		if (!ownsCreation(job) || job.pending) return false;
+		job.pending = true;
+		try {
+			const created = await api.design.import(projectId, name, dataBase64);
+			if (!isActiveLocalProject(projectId)) return false;
+			if (ownedJob.current !== job) { useApp.getState().refreshFiles(); return false; }
+			useDesignWorkspace.getState().select(projectId, created.name, created.frameId);
+			setLoad(prev => ({ status: "ready", value: [...new Set([...(prev.status === "ready" ? prev.value : []), created.name])].sort((a, b) => a.localeCompare(b)) }));
+			setRevision(v => v + 1);
+			useApp.getState().refreshFiles();
+			return true;
+		} finally {
+			job.pending = false;
+			if (ownedJob.current !== job) releaseCreation(projectId, job);
+		}
+	};
+	const readFileBase64 = (file: File): Promise<string> => new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => { const text = String(reader.result || ""); resolve(text.slice(text.indexOf(",") + 1)); };
+		reader.onerror = () => reject(reader.error || new Error("读取文件失败"));
+		reader.readAsDataURL(file);
+	});
+	const exportArchive = async () => {
+		if (!selected) return;
+		try {
+			const archive = await api.design.export(projectId, selected);
+			const binary = atob(archive.dataBase64);
+			const bytes = new Uint8Array(binary.length);
+			for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+			const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+			const link = document.createElement("a");
+			link.href = url; link.download = archive.filename; document.body.append(link); link.click(); link.remove();
+			setTimeout(() => URL.revokeObjectURL(url), 5000);
+			useApp.getState().pushNotice("info", `已导出 ${archive.filename}（${Math.max(1, Math.round(archive.bytes / 1024))} KB）。`);
+		} catch (error) { useApp.getState().pushNotice("error", errorText(error)); }
+	};
+	const pickImportArchive = async (file: File | undefined) => {
+		if (!file || creating) return;
+		if (file.size > 32 * 1024 * 1024) { useApp.getState().pushNotice("warning", "导入包不能超过 32 MB。"); return; }
+		const job = beginCreation();
+		if (!job) return;
+		try {
+			const dataBase64 = await readFileBase64(file);
+			if (!ownsCreation(job)) return;
+			const baseName = file.name.replace(/\.vetdz$/i, "").trim() || "导入的设计";
+			const name = await askText({ title: "导入 .vetdz 设计", defaultValue: baseName, placeholder: "导入后的设计名称" });
+			if (name !== null && ownsCreation(job)) {
+				if (await importDesign(job, name, dataBase64)) useApp.getState().pushNotice("info", `已导入设计「${name.trim()}」。`);
+			}
+		} catch (error) { if (ownsCreation(job)) useApp.getState().pushNotice("error", errorText(error)); }
+		finally { endCreation(job); }
 	};
 	const createDesign = async (job: Creation, name: string, templateId?: string) => {
 		if (!ownsCreation(job) || job.pending) return false;
@@ -231,6 +287,16 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 		{selected && <Button size="sm" title="设计体系" aria-label="设计体系" aria-haspopup="dialog" disabled={creating} onClick={event => openGallery(event.currentTarget, "apply")}>
 			<Icon name="sparkles" className="size-3.5" />{!compact && " 设计体系"}
 		</Button>}
+		{selected && <Button size="sm" title="版本历史" aria-label="版本历史" aria-haspopup="dialog" disabled={creating} onClick={() => setVersionsOpen(true)}>
+			<Icon name="clock" className="size-3.5" />{!compact && " 版本"}
+		</Button>}
+		{selected && <Button size="sm" title="导出 .vetdz" aria-label="导出 .vetdz" disabled={creating} onClick={() => void exportArchive()}>
+			<Icon name="download" className="size-3.5" />{!compact && " 导出"}
+		</Button>}
+		<Button size="sm" title="导入 .vetdz" aria-label="导入 .vetdz" disabled={creating} onClick={() => importInput.current?.click()}>
+			<Icon name="upload" className="size-3.5" />{!compact && " 导入"}
+		</Button>
+		<input ref={importInput} type="file" accept=".vetdz,application/zip" className="hidden" aria-label="选择要导入的 .vetdz 文件" onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ""; void pickImportArchive(file); }} />
 	</>;
 	return <>
 		{compact ? <div className="fw-design-compact-controls">{controls}</div> : <PageHeading icon="palette" title="设计画布"
@@ -240,6 +306,7 @@ function ProjectDesign({ projectId, label, compact }: { projectId: string; label
 			: load.status === "loading" ? <div className="fw-design-loading" role="status">正在查找设计文档…</div>
 			: selected ? <OpenDesign key={selected} name={selected} projectId={projectId} requestedFrame={selection?.name === selected ? selection.frameId : undefined} revision={revision} compact={compact} />
 			: <WorkbenchEmpty icon="palette" title="没有找到设计文档" detail="新建空白设计或从模板开始，也可以把已有 .vetd 文件夹放到项目根目录再刷新。" />}
+		{versionsOpen && selected && <DesignVersionDialog projectId={projectId} name={selected} onClose={() => setVersionsOpen(false)} onChanged={() => { setRevision(v => v + 1); useApp.getState().refreshFiles(); }} />}
 		{gallery && <DesignTemplateGallery projectLabel={label} trigger={gallery.trigger} mode={gallery.mode}
 			currentTemplateId={gallery.mode === "apply" ? systemState?.templateId ?? null : null}
 			backupAvailable={gallery.mode === "apply" && !!systemState?.backupAvailable}
