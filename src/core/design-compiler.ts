@@ -19,6 +19,7 @@ import {
 	MAX_DESIGN_FRAME_SOURCE_BYTES,
 	MAX_DESIGN_MANIFEST_BYTES,
 	readDesignFrameTarget,
+	readDesignPreviewFrames,
 } from "./design-documents";
 
 export interface CompiledDesignFrame {
@@ -565,29 +566,37 @@ function addCandidates(ctx: BuildContext, text: string): void {
 	for (const match of text.matchAll(/@utility\s+([^\s{]+)/g)) addCandidate(ctx, match[1] ?? "");
 }
 
-function entrySource(frameFile: string, layoutFile: string | null, title: string): string {
-	const scene = jsString(`./${frameFile}`);
+function entrySource(frames: Array<{ id: string; file: string }>, homeId: string, layoutFile: string | null, title: string): string {
+	const sceneImports = frames.map((frame, index) => `import * as SceneModule${index} from ${jsString(`./${frame.file}`)};`).join("\n");
 	const layoutImport = layoutFile ? `import * as LayoutModule from ${jsString(`./${layoutFile}`)};\n` : "";
+	const entries = frames.map((frame, index) => `\t{ id: ${jsString(frame.id)}, path: ${jsString(frame.id === homeId ? "*" : `/${frame.id}/*`)}, Component: (SceneModule${index} as any).default }`).join(",\n");
 	return `import { createRoot } from "react-dom/client";
 import { HashRouter, MemoryRouter, Route, Routes } from "react-router";
-import * as SceneModule from ${scene};
+${sceneImports}
 ${layoutImport}
 const container = document.getElementById("root");
 document.title = ${jsString(title)};
 if (!container) {
-\tthrow new Error("预览容器 #root 不存在");
+	throw new Error("预览容器 #root 不存在");
 }
-const Scene = (SceneModule as any).default;
 ${layoutFile ? "const Layout = (LayoutModule as any).default;" : "const Layout = null;"}
-if (!Scene || (typeof Scene !== "function" && typeof Scene !== "object")) {
-\tcontainer.innerHTML = '<pre style="margin:0;padding:24px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#b91c1c;white-space:pre-wrap">画框缺少默认导出的 React 组件。</pre>';
+const entries = [
+${entries}
+];
+const homeEntry = entries[0];
+if (!homeEntry?.Component || (typeof homeEntry.Component !== "function" && typeof homeEntry.Component !== "object")) {
+	container.innerHTML = '<pre style="margin:0;padding:24px;font:14px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#b91c1c;white-space:pre-wrap">画框缺少默认导出的 React 组件。</pre>';
 } else {
-\tconst page = Layout
-\t\t? <Routes><Route element={<Layout />}><Route path="*" element={<Scene />} /></Route></Routes>
-\t\t: <Scene />;
-\t// 独立预览走 HashRouter 才能保留路由历史并支持点击跳转；其它环境保持内存路由。
+	const routeElements = entries.filter((entry) => entry.Component && (typeof entry.Component === "function" || typeof entry.Component === "object")).map((entry) => {
+		const Component = entry.Component;
+		return <Route key={entry.id} path={entry.path} element={<Component />} />;
+	});
+	const content = Layout
+		? <Routes><Route element={<Layout />}>{routeElements}</Route></Routes>
+		: <Routes>{routeElements}</Routes>;
+	// 独立预览走 HashRouter 才能保留路由历史并支持跨画框点击跳转；其它环境保持内存路由。
 	const Router = window.location.protocol === "flowork-design:" ? HashRouter : MemoryRouter;
-	createRoot(container).render(<Router>{page}</Router>);
+	createRoot(container).render(<Router>{content}</Router>);
 }
 `;
 }
@@ -740,6 +749,8 @@ function createDesignPlugin(ctx: BuildContext): Plugin {
  */
 export async function compileDesignFrame(root: string, name: string, frameId: string): Promise<CompiledDesignFrame> {
 	const target = await readDesignFrameTarget(root, name, frameId);
+	const previewFrames = await readDesignPreviewFrames(root, name).catch(() => []);
+	const frames = [{ id: target.frame.id, file: target.frame.file }, ...previewFrames.filter((frame) => frame.id !== target.frame.id).map((frame) => ({ id: frame.id, file: frame.file }))];
 	const tooling = await loadTooling();
 	const designDir = target.directory;
 	const ctx: BuildContext = {
@@ -788,7 +799,7 @@ export async function compileDesignFrame(root: string, name: string, frameId: st
 	try {
 		const result = await tooling.esbuild.build({
 			stdin: {
-				contents: entrySource(target.frame.file, layoutEnabled ? layoutFile : null, target.frame.title),
+				contents: entrySource(frames, target.frame.id, layoutEnabled ? layoutFile : null, target.frame.title),
 				resolveDir: designDir,
 				sourcefile: "flowork-design-entry.tsx",
 				loader: "tsx",

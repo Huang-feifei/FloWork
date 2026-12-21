@@ -26,6 +26,7 @@ import { toModelInfo } from "./adapter";
 import { writeConfigFile } from "./config-file";
 import { ModelMetadataService } from "./model-metadata";
 import { importResource, installPackage, listResources, removePackage, removeResource, setResourceEnabled } from "./resources";
+import { addMarketplaceSource, catalogMarketplace, installMarketplace, removeMarketplaceSource, syncMarketplace, uninstallMarketplace } from "./marketplace";
 import { deleteSession, renameSession, validateSession } from "./session-files";
 
 const CONFIG_FILES: Record<ConfigFileName, string> = {
@@ -117,6 +118,20 @@ export class ServiceHost {
 				return null;
 			case "remove_package":
 				await removePackage(command.cwd, command.source, command.scope);
+				return null;
+			case "marketplace.catalog":
+				return catalogMarketplace(command.cwd);
+			case "marketplace.install":
+				return installMarketplace(command.cwd, command.id, command.scope);
+			case "marketplace.uninstall":
+				await uninstallMarketplace(command.cwd, command.id, command.scope);
+				return null;
+			case "marketplace.addSource":
+				return addMarketplaceSource(command.url, command.name);
+			case "marketplace.sync":
+				return syncMarketplace(command.cwd, command.sourceId);
+			case "marketplace.removeSource":
+				await removeMarketplaceSource(command.id);
 				return null;
 		}
 	}

@@ -74,6 +74,7 @@ const SUITES = [
 	{ name: "preview", file: "scripts/test-preview.mjs", needsBuild: true },
 	{ name: "sessions", file: "scripts/test-sessions.mjs", needsBuild: true },
 	{ name: "resources", file: "scripts/test-resources.mjs", needsBuild: true },
+	{ name: "marketplace", file: "scripts/test-marketplace.mjs", needsBuild: true },
 	{ name: "ext-ui", file: "scripts/test-ext-ui.mjs", needsBuild: true },
 	{ name: "ops-session", file: "scripts/test-ops-session.mjs", needsBuild: true },
 ];

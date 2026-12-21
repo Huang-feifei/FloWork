@@ -68,7 +68,7 @@ const moduleExports = await (async () => {
 	return import(pathToFileURL(bundleFile).href);
 })();
 
-const { createDesignDocument, readDesignDocument, readDesignFrameTarget, compileDesignFrame } = moduleExports;
+const { createDesignDocument, readDesignDocument, readDesignFrameTarget, readDesignPreviewFrames, compileDesignFrame } = moduleExports;
 
 try {
 	const project = join(base, "project");
@@ -166,6 +166,38 @@ try {
 		manifest.frames[0].title = "改名后";
 		writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
 		assert.equal(await themed.isCurrent(), false);
+	});
+
+	const multiFrames = [
+		{ id: "home", file: "frames/home.tsx", x: 0, y: 0, width: 900, height: 600, title: "首页" },
+		{ id: "settings", file: "frames/settings.tsx", x: 0, y: 0, width: 900, height: 600, title: "设置" },
+		{ id: "missing", file: "frames/missing.tsx", x: 0, y: 0, width: 900, height: 600, title: "缺文件" },
+		{ id: "badlink", file: "frames/badlink.tsx", x: 0, y: 0, width: 900, height: 600, title: "坏链接" },
+	];
+	writeDesign(project, "multi.vetd", multiFrames, {
+		"frames/home.tsx": 'import { Link } from "react-router";\nexport default function Home() { return <div><h1>首页画框</h1><Link to="/settings">去设置</Link></div>; }\n',
+		"frames/settings.tsx": 'export default function Settings() { return <h1>设置画框</h1>; }\n',
+	});
+	// 若环境可创建链接，坏链接也覆盖符号链接跳过；否则坏链接与缺文件一样按缺失跳过。
+	void tryLink(join(project, "outside.tsx"), join(project, "multi.vetd", "frames", "badlink.tsx"));
+	await test("多画框：全部有效画框进入路由表，缺文件 / 链接被跳过，选中画框为首页", async () => {
+		const previewFrames = await readDesignPreviewFrames(project, "multi.vetd");
+		assert.deepEqual(previewFrames.map((frame) => frame.id).sort(), ["home", "settings"]);
+		const compiledMulti = await compileDesignFrame(project, "multi.vetd", "home");
+		assert.ok(compiledMulti.js.includes("首页画框"));
+		assert.ok(compiledMulti.js.includes("设置画框"));
+		assert.ok(compiledMulti.js.includes('"/settings/*"'));
+		assert.ok(compiledMulti.js.includes('"*"'));
+		assert.ok(!compiledMulti.js.includes("缺文件"), "缺失画框不应阻断编译或进入 bundle");
+		const before = await compiledMulti.isCurrent();
+		assert.equal(before, true);
+		writeFileSync(join(project, "multi.vetd", "frames", "settings.tsx"), 'export default function Settings() { return <h1>设置画框已更新</h1>; }\n');
+		assert.equal(await compiledMulti.isCurrent(), false, "其它画框修改后应触发重新编译");
+		const updated = await compileDesignFrame(project, "multi.vetd", "home");
+		assert.ok(updated.js.includes("设置画框已更新"));
+		const fromSettings = await compileDesignFrame(project, "multi.vetd", "settings");
+		assert.ok(fromSettings.js.includes('"/home/*"'), "非首页画框作为选中画框时其它画框走 /id/*");
+		assert.ok(fromSettings.js.includes('"*"'));
 	});
 
 	// ------------------------------------------------------------------

@@ -75,6 +75,12 @@ const SERVICE_COMMANDS = new Set<AnyCommand["type"]>([
 	"remove_resource",
 	"install_package",
 	"remove_package",
+	"marketplace.catalog",
+	"marketplace.install",
+	"marketplace.uninstall",
+	"marketplace.addSource",
+	"marketplace.sync",
+	"marketplace.removeSource",
 ]);
 
 function getServiceHost(): ServiceHost {

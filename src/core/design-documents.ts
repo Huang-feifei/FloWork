@@ -451,6 +451,31 @@ export async function readDesignFrameTarget(root: unknown, name: unknown, frameI
 	};
 }
 
+/**
+ * 列出可从 manifest 解析到本地真实源文件的全部画框（用于交互模式跨画框路由）。
+ * 不可用 / 缺文件 / 链接 / 越界的画框只跳过自身，不阻断其它画框；所有校验与
+ * readDesignFrameTarget 保持一致。
+ */
+export async function readDesignPreviewFrames(root: unknown, name: unknown): Promise<DesignFrameTargetFrame[]> {
+	const dirReal = await resolveDesignDir(root, name);
+	const manifest = await readBoundedRegularFile(dirReal, "design.json", MAX_DESIGN_MANIFEST_BYTES);
+	const { frames, frameFiles } = parseManifest(manifest.toString("utf8"));
+	const result: DesignFrameTargetFrame[] = [];
+	for (const frame of frames) {
+		const file = frameFiles.get(frame.id) ?? null;
+		if (!file || !isPermittedFrameFile(file)) continue;
+		const abs = join(dirReal, ...file.split("/"));
+		try {
+			const entry = await lstat(abs);
+			if (entry.isSymbolicLink() || !entry.isFile() || entry.size > MAX_DESIGN_FRAME_SOURCE_BYTES) continue;
+			const real = await realpath(abs);
+			if (!isInside(dirReal, real) || !sameResolvedPath(real, abs)) continue;
+		} catch { continue; }
+		result.push({ id: frame.id, file, title: frame.title, width: frame.width, height: frame.height });
+	}
+	return result;
+}
+
 function isErrnoCode(error: unknown, code: string): boolean {
 	return Boolean(error && typeof error === "object" && (error as { code?: unknown }).code === code);
 }

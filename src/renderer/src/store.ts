@@ -66,7 +66,7 @@ export interface Notice {
 export type View = "welcome" | "chat" | "review" | "git" | "knowledge" | "agents" | "teams" | "github" | "release" | "automation" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
 export type RemoteSection = "hosts" | "recent" | "terminal" | "files" | "forwards" | "monitor";
 export type RightPanel = "files" | "execution" | "session" | "checkpoints" | "server" | "services" | "browser" | "memory" | "design";
-export type SettingsTab = "custom" | "resources" | "mcp" | "preferences" | "subagent" | "browser-use" | "remote-access" | "appearance" | "raw";
+export type SettingsTab = "custom" | "resources" | "market" | "mcp" | "preferences" | "subagent" | "browser-use" | "remote-access" | "appearance" | "raw";
 /** 命令面板的初始分类：全部 / 命令 / 文件 / 会话 */
 export type PaletteMode = "all" | "commands" | "files" | "sessions";
 /** 底部面板的页签 */

@@ -31,6 +31,7 @@ import type { RemoteMonitorEntry } from "./remote-monitor";
 import type { SftpTransferJob } from "./sftp-transfer";
 import type { ProjectServiceMethods } from "./project-services";
 import type { TerminalExtrasMethods } from "./terminal-extras";
+import type { MarketplaceCatalogResult, MarketplaceSourceInfo } from "./marketplace";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export const THINKING_LEVELS: ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -404,7 +405,13 @@ export type ServiceCommand =
 	| { type: "import_resource"; cwd: string; kind: ResourceKind; sourcePath: string; scope: "user" | "project" }
 	| { type: "remove_resource"; cwd: string; kind: ResourceKind; path: string }
 	| { type: "install_package"; cwd: string; source: string; scope: "user" | "project" }
-	| { type: "remove_package"; cwd: string; source: string; scope: "user" | "project" };
+	| { type: "remove_package"; cwd: string; source: string; scope: "user" | "project" }
+	| { type: "marketplace.catalog"; cwd?: string }
+	| { type: "marketplace.install"; cwd?: string; id: string; scope: "user" | "project" }
+	| { type: "marketplace.uninstall"; cwd?: string; id: string; scope: "user" | "project" }
+	| { type: "marketplace.addSource"; url: string; name?: string }
+	| { type: "marketplace.sync"; cwd?: string; sourceId?: string }
+	| { type: "marketplace.removeSource"; id: string };
 
 export interface CommandResultMap {
 	prompt: { disposition: "started" | "queued" | "handled" };
@@ -455,6 +462,12 @@ export interface CommandResultMap {
 	remove_resource: null;
 	install_package: null;
 	remove_package: null;
+	"marketplace.catalog": MarketplaceCatalogResult;
+	"marketplace.install": { path: string; name: string; version: string };
+	"marketplace.uninstall": null;
+	"marketplace.addSource": { source: MarketplaceSourceInfo };
+	"marketplace.sync": MarketplaceCatalogResult;
+	"marketplace.removeSource": null;
 }
 
 export type AnyCommand = SessionCommand | ServiceCommand;
@@ -470,6 +483,8 @@ export const RESOURCE_MUTATING_COMMANDS = new Set<ServiceCommand["type"]>([
 	"remove_resource",
 	"install_package",
 	"remove_package",
+	"marketplace.install",
+	"marketplace.uninstall",
 ]);
 
 // ---------------------------------------------------------------------------

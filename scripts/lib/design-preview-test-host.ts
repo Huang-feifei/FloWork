@@ -173,7 +173,7 @@ app.whenReady().then(async () => {
 	await writeFile(home, `import { Link, useLocation } from "react-router";
 export default function Scene() {
 	const location = useLocation();
-	return <div><h1>交互测试</h1><span id="path">{location.pathname}</span><Link id="go" to="/detail">打开详情</Link><button id="count" onClick={() => { const el = document.getElementById('count'); if (el) el.textContent = String(Number(el.textContent) + 1); }}>0</button></div>;
+	return <div><h1>交互测试</h1><span id="path">{location.pathname}</span><Link id="go" to="/detail">打开详情</Link><Link id="to-settings" to="/settings">打开设置</Link><button id="count" onClick={() => { const el = document.getElementById('count'); if (el) el.textContent = String(Number(el.textContent) + 1); }}>0</button></div>;
 }
 `, 'utf8');
 	const interactive = await until(() => guestReady("交互测试"), "交互测试源码没有编译预览");
@@ -190,8 +190,8 @@ export default function Scene() {
 	await until(() => { const b = interactiveView.getBounds(); return b.height > b.width * 1.2; }, "手机设备预设未改变预览视口比例");
 	await setSelect("设备预设", "fit");
 	await until(() => { const b = interactiveView.getBounds(); return Math.abs(b.width / b.height - presetFit.width / presetFit.height) < 0.04; }, "恢复适应画框未恢复预览比例");
-	const clickGuestLink = async () => {
-		const center = await interactive.executeJavaScript(`(() => { const r = document.getElementById('go').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`) as { x: number; y: number };
+	const clickGuestLink = async (id = "go") => {
+		const center = await interactive.executeJavaScript(`(() => { const r = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`) as { x: number; y: number };
 		const zoom = interactive.getZoomFactor();
 		const point = { x: Math.max(1, Math.round(center.x * zoom)), y: Math.max(1, Math.round(center.y * zoom)) };
 		interactive.sendInputEvent({ ...point, type: "mouseDown", button: "left", clickCount: 1 });
@@ -218,6 +218,24 @@ export default function Scene() {
 	await interactive.executeJavaScript(`window.__beforeReload = 1`);
 	await click("刷新预览");
 	await until(() => interactive.executeJavaScript(`typeof window.__beforeReload === "undefined" && document.getElementById('path')?.textContent === '/detail'`), "刷新后未保留当前路由");
+	// Multi-frame routing: other frames in the same .vetd compile into /<frameId>/*.
+	const designDir = join(project, "测试设计.vetd");
+	await writeFile(join(designDir, "frames/settings.tsx"), `import { Link, useLocation } from "react-router";\nexport default function Settings() { const location = useLocation(); return <div><h1>设置画框</h1><span id="path">{location.pathname}</span><Link id="back-home" to="/">返回首页</Link></div>; }\n`, "utf8");
+	const manifest = JSON.parse(await readFile(join(designDir, "design.json"), "utf8")) as { frames: Array<Record<string, unknown>> };
+	manifest.frames.push({ id: "settings", file: "frames/settings.tsx", x: 0, y: 1100, width: 900, height: 700, title: "设置画框" });
+	await writeFile(join(designDir, "design.json"), JSON.stringify(manifest, null, 2), "utf8");
+	await run(`window.__floworkStore.getState().refreshFiles()`);
+	await until(() => interactive.executeJavaScript(`!!document.getElementById("to-settings") && document.getElementById("path")?.textContent === "/"`), "多画框重编译后未回到首页");
+	await clickGuestLink("to-settings");
+	await until(() => interactive.executeJavaScript(`document.querySelector("#root h1")?.textContent === "设置画框" && document.getElementById("path")?.textContent === "/settings"`), "跨画框 Link 未跳转到设置画框");
+	await until(() => run<boolean>(`document.querySelector(".fw-design-nav-path")?.textContent?.includes("/settings") === true`), "导航栏未显示跨画框路由");
+	await click("后退");
+	await until(() => interactive.executeJavaScript(`document.querySelector("#root h1")?.textContent === "交互测试" && document.getElementById("path")?.textContent === "/"`), "跨画框后退未回到首页画框");
+	await click("前进");
+	await until(() => interactive.executeJavaScript(`document.querySelector("#root h1")?.textContent === "设置画框"`), "跨画框前进未回到设置画框");
+	await clickGuestLink("back-home");
+	await until(() => interactive.executeJavaScript(`document.querySelector("#root h1")?.textContent === "交互测试" && document.getElementById("path")?.textContent === "/"`), "设置画框回到首页 Link 未生效");
+	console.log("✓ 设计多画框路由：跨画框 Link、后退 / 前进与导航路径");
 	console.log("✓ 设计交互模式：点击跳转、后退/前进/首页/刷新与设备预设");
 	await click("关闭实时预览");
 	await until(() => guests().length === 0, "关闭预览后访客未释放");
