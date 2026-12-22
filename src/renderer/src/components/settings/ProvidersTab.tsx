@@ -129,7 +129,7 @@ function ProviderRow({ provider, models }: { provider: ProviderInfo; models: Mod
 
 	return (
 		<div className="border-b border-border last:border-b-0">
-			<div className="flex items-center gap-3 px-5 py-3.5">
+			<div className="flex items-center gap-3 px-4 py-3">
 				<button type="button" onClick={() => setExpanded(!expanded)} className="min-w-0 flex-1 text-left">
 					<div className="flex items-center gap-2">
 						<span className="text-[13.5px] font-medium text-fg">{provider.name}</span>
@@ -169,7 +169,7 @@ function ProviderRow({ provider, models }: { provider: ProviderInfo; models: Mod
 				</div>
 			</div>
 			{expanded && (
-				<div className="space-y-3 bg-panel-2/60 px-5 pt-2 pb-4">
+				<div className="space-y-3 border-t border-border bg-panel-2/35 px-4 pt-3 pb-4">
 					{providerModels.length === 0 ? (
 						<div className="text-[12.5px] text-muted">配置凭据后可在此测试连接。</div>
 					) : (
@@ -188,7 +188,7 @@ function ProviderRow({ provider, models }: { provider: ProviderInfo; models: Mod
 					)}
 					{result && (
 						<div
-							className={`rounded-xl px-3.5 py-2.5 text-[12.5px] ${
+							className={`rounded-lg px-3 py-2 text-[12px] ${
 								result.ok ? "bg-ok-soft text-accent-strong" : "bg-err-soft text-err"
 							}`}
 						>
@@ -277,7 +277,7 @@ export function ProvidersTab() {
 				<div className="mb-4 text-[12px] text-muted">已隐藏 {counts.all - counts.common} 个不常用供应商，点「全部」查看。</div>
 			)}
 
-			<div className="mb-4 rounded-xl bg-panel-2 px-4 py-3 text-[12px] leading-relaxed text-muted">
+			<div className="mb-4 rounded-xl border border-border bg-surface-raised px-4 py-3 text-[12px] leading-relaxed text-muted">
 				凭据优先级：auth.json（这里登录保存的）&gt; models.json 中的 apiKey &gt; 环境变量。API Key 以明文保存在
 				配置目录的 auth.json 中（桌面版计划改为系统加密存储）。
 			</div>
@@ -286,7 +286,7 @@ export function ProvidersTab() {
 			{loading && providers.length === 0 ? (
 				<div className="py-10 text-center text-muted">正在读取供应商…</div>
 			) : (
-				<div className="overflow-hidden rounded-2xl border border-border bg-surface-raised">
+				<div className="overflow-hidden rounded-xl border border-border bg-surface-raised">
 					{visible.map((p) => (
 						<ProviderRow key={p.id} provider={p} models={models} />
 					))}

@@ -3,6 +3,7 @@ import type { McpConfig, McpServerConfig } from "@shared/protocol";
 import { errorText } from "../../api/client";
 import { useApp } from "../../store";
 import { askConfirm } from "../ConfirmDialog";
+import { Icon } from "../Icon";
 import { Badge, Button, Card, Toggle } from "../ui";
 import { isMtimeConflict, useConfigFile } from "./useConfigFile";
 import { McpDialog } from "./McpDialog";
@@ -120,12 +121,10 @@ export function McpTab() {
 				</div>
 			)}
 
-			<div className="flex flex-wrap items-center justify-between gap-3">
-				<div>
-					<div className="text-[13.5px] font-medium text-fg">配置的 MCP 服务（{serverEntries.length}）</div>
-					<div className="text-[12px] text-muted">通过 Model Context Protocol 扩展本地或网络工具，服务将在会话启动时自动加载</div>
-				</div>
-				<div className="flex gap-2">
+			<div>
+				<div className="flex flex-wrap items-center justify-between gap-3">
+					<div className="text-[15px] font-semibold tracking-tight text-fg">配置的 MCP 服务（{serverEntries.length}）</div>
+					<div className="flex gap-2">
 					<Button
 						size="sm"
 						onClick={() => {
@@ -136,17 +135,19 @@ export function McpTab() {
 					>
 						+ 添加 MCP 服务
 					</Button>
-					<Button size="sm" onClick={() => setView("settings", "raw")}>
-						编辑原始 JSON
-					</Button>
+						<Button size="sm" onClick={() => setView("settings", "raw")}>
+							编辑原始 JSON
+						</Button>
+					</div>
 				</div>
+				<div className="mt-1 text-[12px] text-muted">通过 Model Context Protocol 扩展本地或网络工具，服务将在会话启动时自动加载</div>
 			</div>
 
 			{serverEntries.length === 0 ? (
 				<Card>
 					<div className="py-8 text-center">
-						<div className="mx-auto mb-3 flex size-12 items-center justify-center rounded-2xl bg-primary-soft text-xl text-primary">
-							⚙
+						<div className="mx-auto mb-3 flex size-10 items-center justify-center rounded-xl bg-primary-soft text-primary">
+							<Icon name="server" className="size-5" />
 						</div>
 						<h3 className="text-[15px] font-semibold tracking-tight">尚未配置 MCP 服务</h3>
 						<p className="mx-auto mt-2 max-w-[480px] text-[13px] leading-relaxed text-muted">

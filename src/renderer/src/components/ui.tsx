@@ -153,19 +153,19 @@ export function Modal({
 	return (
 		<div className="fw-modal-shade fixed inset-0 z-50 flex items-center justify-center bg-scrim p-6">
 			<div className={`fw-modal-frame fw-float flex max-h-full ${width} max-w-full flex-col overflow-hidden`} role="dialog" aria-labelledby={titleId}>
-				<div className="flex items-center gap-3 border-b border-border px-6 py-4">
-					<div id={titleId} className="min-w-0 flex-1 truncate text-[18px] font-semibold tracking-tight">{title}</div>
+				<div className="flex items-center gap-3 px-5 pt-5 pb-3">
+					<div id={titleId} className="min-w-0 flex-1 truncate text-[16px] font-semibold tracking-tight">{title}</div>
 					<button
 						type="button"
 						onClick={onClose}
 						aria-label="关闭对话框"
-						className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-panel-2 hover:text-fg"
+						className="flex size-7 shrink-0 items-center justify-center rounded-lg text-muted hover:bg-panel-2 hover:text-fg"
 					>
 						<Icon name="x" className="size-4" />
 					</button>
 				</div>
-				<div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">{children}</div>
-				{footer && <div className="flex items-center justify-end gap-2 border-t border-border px-6 py-4">{footer}</div>}
+				<div className="min-h-0 flex-1 overflow-y-auto px-5 py-2">{children}</div>
+				{footer && <div className="flex items-center justify-end gap-2 border-t border-border bg-panel-2/40 px-5 py-3.5">{footer}</div>}
 			</div>
 		</div>
 	);

@@ -23,6 +23,7 @@ import { MAX_BG_IMAGE_BYTES, clearStoredImage, prepareBackgroundImage, saveStore
 import { useApp } from "../../store";
 import type { ThemeMode } from "../../theme";
 import { Button, Field, Segmented, Select, Toggle } from "../ui";
+import { SettingsSection } from "./SettingsChrome";
 
 const THEME_OPTIONS: Array<{ id: ThemeMode; label: string; desc: string }> = [
 	{ id: "system", label: "跟随系统", desc: "随操作系统的浅色 / 深色设置自动切换" },
@@ -46,7 +47,7 @@ function Preview({ mode }: { mode: ThemeMode }) {
 	);
 }
 
-/** 轻量分区：标题 + 说明（+ 右侧动作），不再嵌套大卡片。 */
+/** Vetta 设置分区：标题与说明在卡片外，内容放在统一圆角卡片内。 */
 function Section({
 	title,
 	hint,
@@ -61,16 +62,9 @@ function Section({
 	className?: string;
 }) {
 	return (
-		<section className={`fw-appearance-section ${className}`}>
-			<div className="mb-3 flex flex-wrap items-start gap-3">
-				<div className="min-w-0 flex-1">
-					<h3 className="text-[14px] font-semibold tracking-tight">{title}</h3>
-					{hint && <p className="mt-1 text-[12.5px] leading-relaxed text-muted">{hint}</p>}
-				</div>
-				{action}
-			</div>
-			{children}
-		</section>
+		<SettingsSection title={title} description={hint} action={action} className={className}>
+			<div className="p-4">{children}</div>
+		</SettingsSection>
 	);
 }
 
@@ -160,7 +154,7 @@ export function AppearanceTab() {
 								key={option.id}
 								onClick={() => setTheme(option.id)}
 								aria-pressed={active}
-								className={`fw-theme-option rounded-lg border p-3 text-left ${
+								className={`fw-theme-option rounded-xl border p-3 text-left ${
 									active ? "border-primary/40 bg-primary-soft" : "border-border hover:bg-panel-2"
 								}`}
 							>

@@ -44,7 +44,7 @@ function ResourceRow({ r, cwd, onChanged }: { r: ResourceInfo; cwd: string; onCh
 		}
 	};
 	return (
-		<div className={`flex items-start gap-3 border-b border-border px-5 py-3.5 last:border-b-0 ${r.enabled ? "" : "opacity-60"}`}>
+		<div className={`flex items-start gap-3 border-b border-border px-4 py-3 last:border-b-0 ${r.enabled ? "" : "opacity-60"}`}>
 			<span className={`mt-0.5 flex shrink-0 items-center ${busy ? "pointer-events-none opacity-40" : ""}`} title={r.enabled ? "已启用，点击禁用" : "已禁用，点击启用"}>
 				<Toggle
 					on={r.enabled}
@@ -108,7 +108,7 @@ function ImportForm({ kind, cwd, projectTrusted, onDone }: { kind: ResourceKind;
 		}
 	};
 	return (
-		<div className="flex items-center gap-2 border-t border-border bg-panel-2/40 px-5 py-3">
+		<div className="flex items-center gap-2 border-t border-border bg-panel-2/35 px-4 py-3">
 			<Input value={path} onChange={(e) => setPath(e.target.value)} placeholder={IMPORT_HINT[kind]} className="min-w-0 flex-1" />
 			{kind !== "prompt" && (
 				<Button size="sm" onClick={() => void api.pickFolder().then((p) => p && setPath(p))}>
@@ -158,9 +158,9 @@ export function ResourcesTab() {
 
 	if (!projectId || !cwd) {
 		return (
-			<div className="fw-card px-6 py-10 text-center">
-				<div className="text-[13.5px] text-fg">先打开一个项目</div>
-				<div className="mt-1 text-[12.5px] leading-relaxed text-muted">
+			<div className="rounded-xl border border-dashed border-border bg-surface-raised px-4 py-8 text-center">
+				<div className="text-[13px] font-medium text-fg">先打开一个项目</div>
+				<div className="mt-1 text-[12px] leading-relaxed text-muted">
 					技能、扩展与提示模板按项目解析（项目可以有自己的 <span className="font-mono">.pi</span> 配置）。
 					回到工作台打开一个项目后再回来。
 				</div>
@@ -197,14 +197,14 @@ export function ResourcesTab() {
 	const projectTrusted = trust?.state !== "untrusted";
 
 	return (
-		<div className="space-y-6">
+		<div className="space-y-5">
 			<div className="text-[12px] text-muted">
 				当前项目：<span className="font-medium text-fg">{project ? projectName(project) : ""}</span>
 				<span className="ml-2 font-mono">{cwd}</span>
 			</div>
 
 			{trust && trust.state !== "not_needed" && (
-				<div className={`rounded-2xl px-5 py-4 text-[13.5px] ${projectTrusted ? "bg-panel-2 text-fg" : "bg-warn-soft text-warn"}`}>
+				<div className={`rounded-xl border px-4 py-3.5 text-[12.5px] ${projectTrusted ? "border-border bg-surface-raised text-fg" : "border-warn/20 bg-warn-soft text-warn"}`}>
 					<div className="flex items-center gap-2">
 						<span className="font-medium">项目信任：{projectTrusted ? "已信任，项目配置已加载" : trust.decided ? "不信任，项目配置未加载" : "尚未决定，项目配置未加载"}</span>
 						<div className="flex-1" />
@@ -237,7 +237,7 @@ export function ResourcesTab() {
 							<div className="mb-2 text-[12px] leading-5 text-muted">
 								{KIND_HINT[kind]} 全局目录：<span className="font-mono">{data.dirs.user[kind]}</span>
 							</div>
-							<div className="overflow-hidden rounded-2xl border border-border bg-surface-raised">
+							<div className="overflow-hidden rounded-xl border border-border bg-surface-raised">
 								{list.length === 0 && <div className="px-3 py-4 text-center text-[12px] text-muted">还没有{KIND_LABEL[kind]}</div>}
 								{list.map((r) => (
 									<ResourceRow key={r.path} r={r} cwd={cwd} onChanged={() => void load()} />
@@ -258,9 +258,9 @@ export function ResourcesTab() {
 						一个 pi 包可以同时提供技能、扩展和提示模板。来源写法：<span className="font-mono">npm:包名</span>、
 						<span className="font-mono">git:github.com/用户/仓库</span> 或 https 地址。需要本机装有 npm 或 git。
 					</div>
-					<div className="overflow-hidden rounded-2xl border border-border bg-surface-raised">
+					<div className="overflow-hidden rounded-xl border border-border bg-surface-raised">
 						{data.packages.map((p) => (
-							<div key={`${p.scope}:${p.source}`} className="flex items-center gap-3 border-b border-border px-5 py-3">
+							<div key={`${p.scope}:${p.source}`} className="flex items-center gap-3 border-b border-border px-4 py-3">
 								<span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">{p.source}</span>
 								<Badge>{p.scope === "project" ? "项目" : "全局"}</Badge>
 								<Button
@@ -277,7 +277,7 @@ export function ResourcesTab() {
 								</Button>
 							</div>
 						))}
-						<div className="flex items-center gap-2 bg-panel-2/40 px-5 py-3">
+						<div className="flex items-center gap-2 bg-panel-2/35 px-4 py-3">
 							<Input value={pkg} onChange={(e) => setPkg(e.target.value)} placeholder="npm:@scope/pi-skills" className="min-w-0 flex-1" />
 							<Select value={pkgScope} onChange={(e) => setPkgScope(e.target.value as "user" | "project")} className="w-40! shrink-0">
 								<option value="user">全局（所有项目）</option>

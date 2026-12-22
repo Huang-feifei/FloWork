@@ -12,6 +12,7 @@ import { useApp } from "../../store";
 import { Button, Field, Select, Toggle } from "../ui";
 import { isMtimeConflict, parseObject, useConfigFile } from "./useConfigFile";
 import { SubagentGuide } from "./SubagentGuide";
+import { SettingsRow, SettingsSection } from "./SettingsChrome";
 
 type Settings = Record<string, unknown>;
 
@@ -79,29 +80,16 @@ export function SubagentTab() {
 
 	return (
 		<div className="space-y-5">
-			<section className="fw-card p-6">
-				<div className="flex items-start justify-between gap-6">
-					<div>
-						<h3 className="text-[15px] font-semibold tracking-tight">启用子代理</h3>
-						<p className="mt-1.5 max-w-[640px] text-[12.5px] leading-relaxed text-muted">
-							关闭后，新会话不再注册 <span className="font-mono">subagent</span> 工具；已经打开的会话需要重新打开或切换会话才会生效。
-						</p>
-					</div>
+			<SettingsSection title="启用子代理" description="关闭后，新会话不再注册 subagent 工具；已经打开的会话需要重新打开或切换会话才会生效。">
+				<SettingsRow title="对新会话启用" description="总开关在新建或重新打开会话时生效">
 					<Toggle on={current.enabled} onChange={(enabled) => set({ enabled })} />
-				</div>
-			</section>
+				</SettingsRow>
+			</SettingsSection>
 
 			<SubagentGuide />
 
-			<section className="fw-card space-y-4 p-6">
-				<div>
-					<h3 className="text-[15px] font-semibold tracking-tight">并行执行</h3>
-					<p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
-						只影响 <span className="font-mono">parallel</span> 模式；<span className="font-mono">single</span> 和{" "}
-						<span className="font-mono">chain</span> 始终一次运行一个。
-					</p>
-				</div>
-				<div className="grid grid-cols-2 gap-4">
+			<SettingsSection title="并行执行" description="只影响 parallel 模式；single 和 chain 始终一次运行一个。">
+				<div className="grid grid-cols-2 gap-4 p-4">
 					<Field label="最大任务数" hint="parallel 一次最多接受多少个任务">
 						<Select
 							value={String(current.maxTasks)}
@@ -127,38 +115,33 @@ export function SubagentTab() {
 						</Select>
 					</Field>
 				</div>
-			</section>
+			</SettingsSection>
 
-			<section className="fw-card space-y-4 p-6">
-				<div>
-					<h3 className="text-[15px] font-semibold tracking-tight">默认模型</h3>
-					<p className="mt-1.5 text-[12.5px] leading-relaxed text-muted">
-						agent Markdown 的 frontmatter 写了 <span className="font-mono">model</span> 时仍以 agent 为准；这里只影响没有写{" "}
-						<span className="font-mono">model</span> 的 agent。
-					</p>
+			<SettingsSection title="默认模型" description="agent Markdown 的 frontmatter 写了 model 时仍以 agent 为准；这里只影响没有写 model 的 agent。">
+				<div className="p-4">
+					<Field label="子代理默认模型" hint="留空时继承父会话的模型和思考等级">
+						<Select value={defaultModelKey} onChange={(e) => set({ defaultModel: e.target.value || undefined })}>
+							<option value="">（跟随当前会话）</option>
+							{defaultModelKey && !models.some((m) => modelKey(m) === defaultModelKey) && (
+								<option value={defaultModelKey}>{defaultModelKey}（当前不可用）</option>
+							)}
+							{models.map((m) => (
+								<option key={modelKey(m)} value={modelKey(m)}>
+									{m.provider} / {m.name}
+								</option>
+							))}
+						</Select>
+					</Field>
 				</div>
-				<Field label="子代理默认模型" hint="留空时继承父会话的模型和思考等级">
-					<Select value={defaultModelKey} onChange={(e) => set({ defaultModel: e.target.value || undefined })}>
-						<option value="">（跟随当前会话）</option>
-						{defaultModelKey && !models.some((m) => modelKey(m) === defaultModelKey) && (
-							<option value={defaultModelKey}>{defaultModelKey}（当前不可用）</option>
-						)}
-						{models.map((m) => (
-							<option key={modelKey(m)} value={modelKey(m)}>
-								{m.provider} / {m.name}
-							</option>
-						))}
-					</Select>
-				</Field>
-			</section>
+			</SettingsSection>
 
-			<section className="rounded-xl bg-panel-2 px-4 py-3 text-[12.5px] leading-relaxed text-muted">
+			<div className="rounded-xl border border-border bg-surface-raised px-4 py-3 text-[12px] leading-relaxed text-muted">
 				这些设置写入 <span className="font-mono">settings.json</span> 的{" "}
 				<span className="font-mono">flowork.subagent</span>，不需要手动编辑 JSON。总开关、并行上限和默认模型都在新建或切换会话后生效，不需要重启 FloWork。
-			</section>
+			</div>
 
 			{conflict && (
-				<div className="rounded-xl bg-warn-soft px-3.5 py-3 text-[12.5px] text-warn">
+				<div className="rounded-xl border border-warn/20 bg-warn-soft px-4 py-3 text-[12px] leading-5 text-warn">
 					<div>settings.json 在你打开之后被其他程序改过；直接保存会被拒绝，以免覆盖对方的改动。你改的内容还在这里。</div>
 					<div className="mt-1.5 flex flex-wrap gap-2">
 						<Button size="sm" disabled={saving} onClick={() => void reload()}>
@@ -170,7 +153,7 @@ export function SubagentTab() {
 					</div>
 				</div>
 			)}
-			<div className="sticky bottom-0 flex items-center justify-end gap-3 border-t border-border bg-surface py-3">
+			<div className="sticky bottom-0 flex items-center justify-end gap-3 border-t border-border bg-bg py-3">
 				{dirty && <span className="rounded-full bg-warn-soft px-2.5 py-0.5 text-[11.5px] font-medium text-warn">有未保存的修改</span>}
 				<Button disabled={!dirty} onClick={() => base && setDraft(structuredClone(base))}>
 					撤销修改

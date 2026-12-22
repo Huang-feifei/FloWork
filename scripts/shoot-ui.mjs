@@ -39,6 +39,12 @@ mkdirSync(outDir, { recursive: true });
 const mock = readFileSync(join(root, "scripts/mock-transcript.js"), "utf8");
 /** 切到某个视图（截图辅助：直接改界面状态，不经过交互） */
 const setView = (view) => `window.__floworkStore.setState({ view: ${JSON.stringify(view)} })`;
+const openSettings = (tab, marker) => `(async () => {
+	for (let i = 0; i < 100 && !window.__floworkStore; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+	window.__floworkStore.getState().setView("settings", ${JSON.stringify(tab)});
+	for (let i = 0; i < 100; i++) { if (document.querySelector(".fw-settings-sheet")?.textContent.includes(${JSON.stringify(marker)})) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+	throw new Error("设置页未加载：${tab}");
+})()`;
 const showSessionFiles = `window.__floworkStore.setState({ rightPanel: "session", railVisible: false })`;
 const modelExamples = `(() => {
 	const store = window.__floworkStore;
@@ -596,6 +602,40 @@ const scenes = {
 		const pane = await until(() => panel()?.querySelector('[aria-label="终端窗格 1"]'), '未加载终端窗格');
 		if (Math.abs(pane.clientWidth - pane.parentElement.clientWidth) > 2) throw new Error('单个终端窗格未填满可用宽度');
 	})()`, wait: 100 }],
+	"settings-market": [{ js: `(async () => {
+		for (let i = 0; i < 100 && !window.__floworkStore; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+		window.__floworkStore.getState().setView("settings", "market");
+		for (let i = 0; i < 100; i++) { if (document.querySelector(".fw-settings-sheet")?.textContent.includes("官方精选")) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		throw new Error("能力市场未加载");
+	})()`, wait: 220 }],
+	"settings-appearance": [{ js: `(async () => {
+		for (let i = 0; i < 100 && !window.__floworkStore; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+		window.__floworkStore.getState().setView("settings", "appearance");
+		for (let i = 0; i < 100; i++) { if (document.querySelector(".fw-settings-sheet")?.textContent.includes("字体与字号")) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		throw new Error("外观设置未加载");
+	})()`, wait: 220 }],
+	"settings-resources": [{ js: `(async () => {
+		for (let i = 0; i < 100 && !window.__floworkStore; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+		window.__floworkStore.getState().setView("settings", "resources");
+		for (let i = 0; i < 100; i++) { if (document.querySelector(".fw-settings-sheet")?.textContent.match(/pi 包|当前项目/)) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		throw new Error("资源设置未加载");
+	})()`, wait: 220 }],
+	"settings-mcp": [{ js: `(async () => {
+		for (let i = 0; i < 100 && !window.__floworkStore; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+		window.__floworkStore.getState().setView("settings", "mcp");
+		for (let i = 0; i < 100; i++) { if (document.querySelector(".fw-settings-sheet")?.textContent.includes("配置的 MCP 服务")) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		throw new Error("MCP 设置未加载");
+	})()`, wait: 220 }],
+	"settings-preferences": [{ js: openSettings("preferences", "默认思考等级"), wait: 220 }],
+	"settings-subagent": [{ js: openSettings("subagent", "并行执行"), wait: 220 }],
+	"settings-raw": [{ js: openSettings("raw", "settings.json"), wait: 220 }],
+	"settings-endpoint-dialog": [{ js: `${openSettings("custom", "已配置端点")}.then(async () => {
+		const button = [...document.querySelectorAll("button")].find((item) => item.textContent?.includes("新建端点"));
+		if (!button) throw new Error("找不到新建端点按钮");
+		button.click();
+		for (let i = 0; i < 80; i++) { if (document.querySelector(".fw-modal-frame")) return; await new Promise((resolve) => setTimeout(resolve, 50)); }
+		throw new Error("新建端点弹窗未打开");
+	})`, wait: 220 }],
 	settings: [{ js: `${setView("settings")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '设置') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('设置页未加载'); })()`, wait: 180 }],
 	database: [{ js: `${setView("database")}; (async () => { for (let i = 0; i < 60; i++) { if (document.querySelector('main h1')?.textContent === '数据库') return; await new Promise(resolve => setTimeout(resolve, 50)); } throw new Error('数据库页未加载'); })()`, wait: 180 }],
 	design: [openDesignCanvas, { js: verifyDesignCanvas, wait: 150 }],
@@ -690,7 +730,7 @@ for (const [name, steps] of selectedScenes) {
 			SHOT_STEPS_FILE: stepsFile,
 			SHOT_WAIT: "2000",
 			// 隐藏窗口可能拍到交互回归过程中的旧帧。
-			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || isDesignSystemScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay", "browser-use", "git-workbench", "capabilities", "knowledge", "message-center", "agents", "teams", "automation", "remote-access", "release-center"].includes(name) ? { SHOT_SHOW: "1" } : {}),
+			...(isProjectProcessesScene || isRemoteScene || isDesignTemplatesScene || isDesignSystemScene || name.startsWith("project-memory") || name.startsWith("imagegen-regression") || name.startsWith("conversation-layout") || name.startsWith("sidebar-history") || ["ide-start", "ide-start-light", "chat-dark", "settings", "settings-market", "settings-appearance", "settings-resources", "settings-mcp", "settings-preferences", "settings-subagent", "settings-raw", "settings-endpoint-dialog", "design", "design-sample", "database", "tools-menu-dark", "subagent-dock", "usage", "usage-dark", "usage-light", "draft-replay", "browser-use", "git-workbench", "capabilities", "knowledge", "message-center", "agents", "teams", "automation", "remote-access", "release-center"].includes(name) ? { SHOT_SHOW: "1" } : {}),
 		};
 		delete env.ELECTRON_RUN_AS_NODE;
 		delete env.ELECTRON_RENDERER_URL;

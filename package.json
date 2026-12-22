@@ -1,6 +1,6 @@
 {
   "name": "flowork",
-  "version": "1.1.35",
+  "version": "1.1.36",
   "private": true,
   "license": "MIT",
   "description": "FloWork — 以 pi coding agent 为内核、以对话为中心的桌面应用",
@@ -25,7 +25,7 @@
     "relay": "node relay/server.mjs"
   },
   "dependencies": {
-    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.11.0",
     "esbuild": "0.28.2",
     "fflate": "^0.8.4",
     "ignore": "7.0.8",

@@ -156,7 +156,7 @@ export function MarketplaceTab() {
 			</div>
 
 			{showSources && (
-				<section className="rounded-2xl border border-border bg-surface-raised p-4">
+				<section className="rounded-xl border border-border bg-surface-raised p-4">
 					<h3 className="text-[13.5px] font-semibold tracking-tight text-fg">目录来源</h3>
 					<p className="mt-1 text-[11.5px] leading-5 text-muted">支持 HTTPS JSON 目录（version 1，包含 categories 与 entries，条目用 files 提供 Markdown 内容；本地测试允许 localhost HTTP）。添加后缓存到本机，点「同步目录」获取更新。</p>
 					<div className="mt-3 space-y-2">
@@ -179,35 +179,37 @@ export function MarketplaceTab() {
 				</section>
 			)}
 
-			<section className="rounded-2xl border border-border bg-surface-raised p-4">
-				<div className="flex flex-wrap items-center gap-2.5">
-					<div className="relative min-w-[180px] flex-1">
+			<section className="rounded-xl border border-border bg-surface-raised p-4">
+				<div className="flex flex-wrap items-center gap-2">
+					<div className="relative min-w-[190px] flex-1">
 						<Input aria-label="搜索能力" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索名称、描述或标签" className="w-full" />
 					</div>
-					<Select aria-label="能力类型" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} className="w-32 shrink-0">
+					<Select aria-label="能力类型" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)} className="w-30! shrink-0">
 						<option value="all">全部类型</option>
 						<option value="skill">技能</option>
 						<option value="prompt">提示模板</option>
 					</Select>
-					<Select aria-label="能力分类" value={category} onChange={(event) => setCategory(event.target.value)} className="w-36 shrink-0">
+					<Select aria-label="能力分类" value={category} onChange={(event) => setCategory(event.target.value)} className="w-32! shrink-0">
 						<option value="all">全部分类</option>
 						{(data?.categories ?? []).map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
 					</Select>
-					<Select aria-label="安装范围" value={scope} onChange={(event) => setScope(event.target.value as "user" | "project")} className="w-44 shrink-0">
-						<option value="user">全局（所有项目）</option>
-						<option value="project" disabled={!cwd || !data?.projectTrusted}>仅当前项目</option>
-					</Select>
 				</div>
 				<div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted">
-					<span>{project ? <>当前项目：<span className="font-medium text-fg">{projectName(project)}</span> · </> : null}{projectNote}</span>
-					{(query || kind !== "all" || category !== "all") && <span>筛选结果 {entries.length} 个</span>}
+					<div className="flex min-w-0 flex-wrap items-center gap-2">
+						<Select aria-label="安装范围" value={scope} onChange={(event) => setScope(event.target.value as "user" | "project")} className="w-40! shrink-0">
+							<option value="user">全局（所有项目）</option>
+							<option value="project" disabled={!cwd || !data?.projectTrusted}>仅当前项目</option>
+						</Select>
+						<span className="min-w-0 flex-1 leading-5">{project ? <>当前项目：<span className="font-medium text-fg">{projectName(project)}</span> · </> : null}{projectNote}</span>
+					</div>
+					{(query || kind !== "all" || category !== "all") && <span className="shrink-0">筛选结果 {entries.length} 个</span>}
 				</div>
 			</section>
 
 			{error && <div role="alert" className="rounded-xl bg-err-soft px-3.5 py-2.5 text-[13px] text-err">{error}</div>}
 			{!data && !error && <div className="py-8 text-center text-sm text-muted">正在读取能力目录…</div>}
 			{data && entries.length === 0 && (
-				<div className="rounded-2xl border border-dashed border-border px-4 py-10 text-center text-[13px] text-muted">
+				<div className="rounded-xl border border-dashed border-border px-4 py-10 text-center text-[13px] text-muted">
 					没有匹配的能力，试试其他关键词或筛选条件。
 				</div>
 			)}
@@ -219,7 +221,7 @@ export function MarketplaceTab() {
 						const busyKey = `${entry.id}:${scope}`;
 						const projectBlocked = scope === "project" && (!cwd || !data.projectTrusted || !!project?.hostId);
 						return (
-							<article key={entry.id} className="flex min-w-0 flex-col rounded-2xl border border-border bg-surface-raised p-4">
+							<article key={entry.id} className="flex min-w-0 flex-col rounded-xl border border-border bg-surface-raised p-4">
 								<div className="flex flex-wrap items-center gap-1.5">
 									<Badge tone="accent">{KIND_LABEL[entry.kind]}</Badge>
 									<Badge>{categoryLabel(entry.category)}</Badge>

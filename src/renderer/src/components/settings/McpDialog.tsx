@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { McpServerConfig } from "@shared/protocol";
-import { Button, Field, Input, Modal, Select, TextArea } from "../ui";
+import { Button, Field, Input, Modal, Segmented, Select, TextArea } from "../ui";
 
 interface Template {
 	label: string;
@@ -258,28 +258,14 @@ export function McpDialog({ initialName, initialConfig, existingNames, onSave, o
 				</Field>
 
 				<Field label="服务类型">
-					<div className="flex gap-4">
-						<label className="flex items-center gap-2 text-[13px] text-fg cursor-pointer">
-							<input
-								type="radio"
-								name="serverType"
-								value="stdio"
-								checked={serverType === "stdio"}
-								onChange={() => setServerType("stdio")}
-							/>
-							<span>本地命令行（stdio）</span>
-						</label>
-						<label className="flex items-center gap-2 text-[13px] text-fg cursor-pointer">
-							<input
-								type="radio"
-								name="serverType"
-								value="http"
-								checked={serverType === "http"}
-								onChange={() => setServerType("http")}
-							/>
-							<span>网络服务（streamable-http）</span>
-						</label>
-					</div>
+					<Segmented
+						items={[
+							{ id: "stdio", label: "本地命令行（stdio）" },
+							{ id: "http", label: "网络服务（streamable-http）" },
+						]}
+						active={serverType}
+						onChange={(id) => setServerType(id as "stdio" | "http")}
+					/>
 				</Field>
 
 				{serverType === "stdio" ? (
