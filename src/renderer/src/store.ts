@@ -63,6 +63,30 @@ export interface Notice {
 	text: string;
 }
 
+export interface ImageGenerateInput {
+	model?: string;
+	prompt: string;
+	size?: string;
+	quality?: "standard" | "hd";
+	count?: number;
+	reference?: { dataBase64: string; mimeType: string };
+}
+
+export interface ImageTask {
+	id: string;
+	input: ImageGenerateInput;
+	/** 本任务每张依次请求，共需生成多少张 */
+	total: number;
+	/** 已经成功返回并保存的张数；部分失败后据此补生成 */
+	completed: number;
+	status: "queued" | "running" | "done" | "error" | "cancelled";
+	error?: string;
+	createdIds: string[];
+	queuedAt: number;
+	startedAt?: number;
+	finishedAt?: number;
+}
+
 export type View = "welcome" | "chat" | "review" | "git" | "knowledge" | "agents" | "teams" | "github" | "release" | "automation" | "settings" | "imagegen" | "gallery" | "database" | "remote" | "design";
 export type RemoteSection = "hosts" | "recent" | "terminal" | "files" | "forwards" | "monitor";
 export type RightPanel = "files" | "execution" | "session" | "checkpoints" | "server" | "services" | "browser" | "memory" | "design";
@@ -96,8 +120,10 @@ interface AppState extends SessionSlice {
 	imageModels: ImageModelInfo[];
 	/** 生成历史（新→旧）；图片本体在本机缓存目录，这里只有元数据 */
 	images: GeneratedImage[];
-	/** 正在生成 */
+	/** 是否有排队/运行中的图片任务（兼容旧的忙碌标记） */
 	imageBusy: boolean;
+	/** 后台图片生成任务：支持并行运行、单独取消和补生成 */
+	imageTasks: ImageTask[];
 	/** 输入框里待发送的图片；图片生成模块会把生成的图片放进这里 */
 	pendingImages: ImageAttachment[];
 	/** 图片库侧栏的筛选：all | favorite | week | model:<key> */
@@ -185,14 +211,17 @@ interface AppState extends SessionSlice {
 	/** 重新读取图片模型与生成历史 */
 	loadImages(): Promise<void>;
 	/** 生成图片：走 models.json 里该供应商的 OpenAI 兼容图片接口 */
-	generateImages(input: {
-		model?: string;
-		prompt: string;
-		size?: string;
-		quality?: "standard" | "hd";
-		count?: number;
-		reference?: { dataBase64: string; mimeType: string };
-	}): Promise<GeneratedImage[]>;
+	generateImages(input: ImageGenerateInput, requestId?: string): Promise<GeneratedImage[]>;
+	/** 创建后台生成任务并立即返回，不阻塞继续提交新任务 */
+	queueImageGeneration(input: ImageGenerateInput): string;
+	/** 取消一个排队/运行中的生成任务，只中断该任务自己的请求 */
+	cancelImageTask(id: string): Promise<void>;
+	/** 失败/取消后按缺失张数新建一个补生成任务 */
+	retryImageTask(id: string): string | undefined;
+	/** 从任务面板移除已结束任务（不删图片） */
+	dismissImageTask(id: string): void;
+	/** 取消所有正在等待的图片生成请求 */
+	cancelImages(): Promise<void>;
 	removeImage(id: string): Promise<void>;
 	clearImages(): Promise<void>;
 	/** 把缓存里的图片放进输入框，作为下一条消息的附件 */
@@ -698,6 +727,65 @@ export const useApp = create<AppState>()((set, get) => {
 		}
 	}
 
+	// ----- 图片后台任务：并行运行、单个取消、部分失败补生成 -----
+	const IMAGE_TASK_CONCURRENCY = 3;
+	let imageTaskSequence = 0;
+	const imageTaskRunTokens = new Map<string, number>();
+	const isActiveImageTask = (task: ImageTask) => task.status === "queued" || task.status === "running";
+	const nextImageTaskToken = (id: string): number => {
+		const token = (imageTaskRunTokens.get(id) ?? 0) + 1;
+		imageTaskRunTokens.set(id, token);
+		return token;
+	};
+
+	function patchImageTask(id: string, patch: Partial<ImageTask>): void {
+		set((st) => {
+			const imageTasks = st.imageTasks.map((task) => task.id === id ? { ...task, ...patch } : task);
+			return { imageTasks, imageBusy: imageTasks.some(isActiveImageTask) };
+		});
+	}
+
+	async function runImageTask(id: string, token: number): Promise<void> {
+		const isCurrent = () => imageTaskRunTokens.get(id) === token
+			&& get().imageTasks.find((task) => task.id === id)?.status === "running";
+		const initial = get().imageTasks.find((task) => task.id === id);
+		if (!initial || initial.status !== "running") return;
+		let ids = [...initial.createdIds];
+		try {
+			while (ids.length < initial.total) {
+				if (!isCurrent()) return;
+				// 每个任务同一时刻只发一张请求；多个任务可以并行，互不阻塞。
+				const result = await get().generateImages({ ...initial.input, count: 1 }, id);
+				if (!isCurrent()) return;
+				ids = [...ids, ...result.map((image) => image.id)];
+				patchImageTask(id, { createdIds: ids, completed: ids.length });
+			}
+			if (!isCurrent()) return;
+			patchImageTask(id, { status: "done", completed: ids.length, finishedAt: Date.now() });
+		} catch (error) {
+			if (!isCurrent()) return;
+			const message = errorText(error);
+			if (message.includes("图片生成已取消")) {
+				patchImageTask(id, { status: "cancelled", completed: ids.length, finishedAt: Date.now() });
+			} else {
+				patchImageTask(id, { status: "error", completed: ids.length, error: message, finishedAt: Date.now() });
+			}
+		} finally {
+			if (imageTaskRunTokens.get(id) === token) pumpImageTasks();
+		}
+	}
+
+	function pumpImageTasks(): void {
+		let running = get().imageTasks.filter((task) => task.status === "running").length;
+		for (const task of get().imageTasks) {
+			if (running >= IMAGE_TASK_CONCURRENCY) break;
+			if (task.status !== "queued") continue;
+			patchImageTask(task.id, { status: "running", startedAt: Date.now() });
+			running++;
+			void runImageTask(task.id, nextImageTaskToken(task.id));
+		}
+	}
+
 	// 系统深浅色变化时，仅在「跟随系统」模式下重新应用
 	watchSystemTheme(() => {
 		if (get().theme !== "system") return;
@@ -716,6 +804,7 @@ export const useApp = create<AppState>()((set, get) => {
 		imageModels: [],
 		images: [],
 		imageBusy: false,
+		imageTasks: [],
 		pendingImages: [],
 		imageFilter: "all",
 		imageFavorites: storedImageFavorites(),
@@ -816,10 +905,81 @@ export const useApp = create<AppState>()((set, get) => {
 			set({ imageModels, images });
 		},
 
-		async generateImages(input) {
+		queueImageGeneration(input) {
+			const total = Math.min(Math.max(Math.floor(Number(input.count ?? 1)) || 1, 1), 4);
+			imageTaskSequence++;
+			const id = `img-${Date.now().toString(36)}-${imageTaskSequence.toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+			const task: ImageTask = {
+				id,
+				input: { ...input, count: total },
+				total,
+				completed: 0,
+				status: "queued",
+				createdIds: [],
+				queuedAt: Date.now(),
+			};
+			set((st) => ({ imageTasks: [...st.imageTasks, task], imageBusy: true }));
+			pumpImageTasks();
+			return id;
+		},
+
+		async cancelImageTask(id) {
+			const task = get().imageTasks.find((item) => item.id === id);
+			if (!task || !isActiveImageTask(task)) return;
+			const wasRunning = task.status === "running";
+			nextImageTaskToken(id);
+			patchImageTask(id, { status: "cancelled", finishedAt: Date.now() });
+			pumpImageTasks();
+			if (!wasRunning) return;
+			try { await api.images.cancel(id); }
+			catch (error) { get().pushNotice("error", errorText(error)); }
+		},
+
+		retryImageTask(id) {
+			const task = get().imageTasks.find((item) => item.id === id);
+			if (!task || (task.status !== "error" && task.status !== "cancelled")) return undefined;
+			const missing = Math.max(0, task.total - task.completed);
+			if (missing === 0) return undefined;
+			// 同一个任务从已保存的张数继续补齐，避免重复请求已成功图片。
+			patchImageTask(id, {
+				status: "queued",
+				error: undefined,
+				startedAt: undefined,
+				finishedAt: undefined,
+				queuedAt: Date.now(),
+			});
+			pumpImageTasks();
+			return id;
+		},
+
+		dismissImageTask(id) {
+			const task = get().imageTasks.find((item) => item.id === id);
+			if (!task || isActiveImageTask(task)) return;
+			imageTaskRunTokens.delete(id);
+			set((st) => {
+				const imageTasks = st.imageTasks.filter((item) => item.id !== id);
+				return { imageTasks, imageBusy: imageTasks.some(isActiveImageTask) };
+			});
+		},
+
+		async cancelImages() {
+			const active = get().imageTasks.filter(isActiveImageTask);
+			if (active.length > 0) {
+				set((st) => {
+					const activeIds = new Set(active.map((task) => task.id));
+					const imageTasks = st.imageTasks.map((task) => activeIds.has(task.id) ? { ...task, status: "cancelled" as const, finishedAt: Date.now() } : task);
+					return { imageTasks, imageBusy: imageTasks.some(isActiveImageTask) };
+				});
+				pumpImageTasks();
+			}
+			try { await api.images.cancel(); }
+			catch (error) { get().pushNotice("error", errorText(error)); }
+		},
+
+		async generateImages(input, requestId) {
 			set({ imageBusy: true });
 			try {
-				const created = await api.images.generate(input);
+				const created = await api.images.generate({ ...input, ...(requestId ? { requestId } : {}) });
 				try {
 					set({ images: await api.images.list() });
 				} catch {
@@ -830,7 +990,7 @@ export const useApp = create<AppState>()((set, get) => {
 				}
 				return created;
 			} finally {
-				set({ imageBusy: false });
+				set((st) => ({ imageBusy: st.imageTasks.some(isActiveImageTask) }));
 			}
 		},
 

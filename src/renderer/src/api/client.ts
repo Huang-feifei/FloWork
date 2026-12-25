@@ -24,6 +24,8 @@ export const api = {
 	},
 	info: () => call("app.info", undefined),
 	optimizePrompt: (provider: string, modelId: string, prompt: string) => transport.request("service.send", { type: "optimize_prompt", provider, modelId, prompt }) as Promise<{ prompt: string }>,
+	generateText: (provider: string, modelId: string, systemPrompt: string, prompt: string, maxTokens?: number) =>
+		transport.request("service.send", { type: "generate_text", provider, modelId, systemPrompt, prompt, maxTokens }) as Promise<{ text: string }>,
 	generateCommitMessage: (provider: string, modelId: string, diff: string) => transport.request("service.send", { type: "generate_commit_message", provider, modelId, diff }) as Promise<{ message: string }>,
 	browserUse: (action: import("@shared/browser-use").BrowserUseAction) => call("browserUse.runtime", { action }),
 	release: {
@@ -257,6 +259,7 @@ export const api = {
 	images: {
 		models: () => call("images.models", undefined),
 		generate: (params: BackendMethods["images.generate"]["params"]) => call("images.generate", params),
+		cancel: (requestId?: string) => call("images.cancel", requestId ? { requestId } : undefined),
 		list: () => call("images.list", undefined),
 		read: (id: string) => call("images.read", { id }),
 		remove: (id: string) => call("images.remove", { id }),

@@ -122,6 +122,8 @@ export class Backend {
 	private readonly listeners = new Set<PushListener>();
 	/** clientId → 该客户端打开的会话，客户端断开时一并关闭 */
 	private readonly clientSessions = new Map<string, Set<string>>();
+	/** `${clientId}\0${requestId}` → 正在等待的图片生成请求，支持并发与单独取消 */
+	private readonly imageGenerations = new Map<string, AbortController>();
 	/** 运维会话：本地占位目录 ⇄ 远程路径 */
 	private readonly opsPaths = new OpsPathMap();
 	/** handleId → 运维会话（用于把 worker 返回的状态里的路径换回远程路径） */
@@ -970,7 +972,30 @@ export class Backend {
 				return listImageModels();
 			case "images.generate": {
 				const params = rawParams as BackendMethods["images.generate"]["params"];
-				return generateImages(params);
+				const requestId = typeof params.requestId === "string" && params.requestId.trim()
+					? params.requestId.trim()
+					: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+				const key = `${clientId}\0${requestId}`;
+				this.imageGenerations.get(key)?.abort();
+				const controller = new AbortController();
+				this.imageGenerations.set(key, controller);
+				try {
+					return await generateImages(params, { signal: controller.signal });
+				} finally {
+					if (this.imageGenerations.get(key) === controller) this.imageGenerations.delete(key);
+				}
+			}
+			case "images.cancel": {
+				const params = (rawParams ?? {}) as { requestId?: unknown };
+				const requestId = typeof params.requestId === "string" ? params.requestId.trim() : "";
+				if (requestId) {
+					this.imageGenerations.get(`${clientId}\0${requestId}`)?.abort();
+				} else {
+					this.imageGenerations.get(clientId)?.abort();
+					const prefix = `${clientId}\0`;
+					for (const [key, controller] of this.imageGenerations) if (key.startsWith(prefix)) controller.abort();
+				}
+				return null;
 			}
 			case "images.list":
 				return listImages();
@@ -1044,6 +1069,12 @@ export class Backend {
 
 	/** 回收没有界面可重新挂接的会话和独立终端；项目默认终端继续运行。 */
 	async releaseClient(clientId: string): Promise<void> {
+		const imagePrefix = `${clientId}\0`;
+		for (const [key, controller] of this.imageGenerations) {
+			if (!key.startsWith(imagePrefix)) continue;
+			controller.abort();
+			this.imageGenerations.delete(key);
+		}
 		this.databases.releaseClient(clientId);
 		this.terminals.closeIsolated();
 		const owned = this.clientSessions.get(clientId);

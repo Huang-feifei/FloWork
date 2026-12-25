@@ -957,6 +957,8 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 	/** 生成图片；结果写入本机缓存目录并返回这次的记录 */
 	"images.generate": {
 		params: {
+			/** 调用方生成的任务 ID，用于并发请求的单独取消 */
+			requestId?: string;
 			model?: string;
 			prompt: string;
 			size?: string;
@@ -967,6 +969,8 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 		};
 		result: GeneratedImage[];
 	};
+	/** 取消当前正在等待的图片生成；传 requestId 只取消对应任务，不传则取消本客户端全部任务 */
+	"images.cancel": { params: { requestId?: string } | undefined; result: null };
 	/** 生成历史（新→旧） */
 	"images.list": { params: undefined; result: GeneratedImage[] };
 	/** 读取图片内容（base64），用于界面显示与插入会话 */

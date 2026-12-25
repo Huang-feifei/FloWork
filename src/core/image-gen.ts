@@ -17,6 +17,8 @@ import { getPiAgentDir } from "./paths";
 const MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 /** 缓存目录里最多保留多少张；超出时按时间删最旧的 */
 const MAX_CACHED_IMAGES = 200;
+/** 图片请求超时：上游挂起时不要无限等待，用户也可手动取消 */
+const GENERATION_TIMEOUT_MS = 180_000;
 
 interface ProviderConfig {
 	api?: string;
@@ -154,14 +156,14 @@ function newId(mimeType: string): string {
 }
 
 /** 接口可能返回 b64_json，也可能返回一个临时 url；两种都支持 */
-async function bytesOf(entry: { b64_json?: string; url?: string }): Promise<{ data: Buffer; mimeType: string }> {
+async function bytesOf(entry: { b64_json?: string; url?: string }, signal: AbortSignal): Promise<{ data: Buffer; mimeType: string }> {
 	if (entry.b64_json) {
 		const data = Buffer.from(entry.b64_json, "base64");
 		if (data.byteLength > MAX_IMAGE_BYTES) throw new Error("接口返回的图片超过 16MB，已拒绝");
 		return { data, mimeType: "image/png" };
 	}
 	if (entry.url) {
-		const response = await fetch(entry.url);
+		const response = await fetch(entry.url, { signal });
 		if (!response.ok) throw new Error(`下载生成的图片失败：HTTP ${response.status}`);
 		const buffer = Buffer.from(await response.arrayBuffer());
 		if (buffer.byteLength > MAX_IMAGE_BYTES) throw new Error("接口返回的图片超过 16MB，已拒绝");
@@ -180,7 +182,7 @@ export interface GenerateInput {
 }
 
 /** 生成图片：结果写入缓存并追加到索引，返回这次的生成记录 */
-export async function generateImages(input: GenerateInput): Promise<GeneratedImage[]> {
+export async function generateImages(input: GenerateInput, options?: { signal?: AbortSignal }): Promise<GeneratedImage[]> {
 	const prompt = input.prompt.trim();
 	if (!prompt) throw new Error("提示词不能为空");
 
@@ -200,42 +202,50 @@ export async function generateImages(input: GenerateInput): Promise<GeneratedIma
 	if (!key) throw new Error(`供应商 ${chosen.provider} 没有可用的 API Key`);
 
 	const base = config.baseUrl.replace(/\/+$/, "");
+	const endpoint = input.reference ? `${base}/images/edits` : `${base}/images/generations`;
+	const controller = new AbortController();
+	let timedOut = false;
+	const timeout = setTimeout(() => {
+		timedOut = true;
+		controller.abort();
+	}, GENERATION_TIMEOUT_MS);
+	timeout.unref?.();
+	const abortFromCaller = () => controller.abort();
+	if (options?.signal) {
+		if (options.signal.aborted) controller.abort();
+		else options.signal.addEventListener("abort", abortFromCaller, { once: true });
+	}
+	try {
 	const count = Math.min(Math.max(input.count ?? 1, 1), 4);
 	const requestedSize = input.size?.trim();
 	const size = requestedSize ? normalizeImageSize(requestedSize, chosen.sizes) : undefined;
 	if (requestedSize && !size) throw new Error("尺寸格式无效，请输入宽 × 高，或留空使用服务商默认尺寸。");
 
-	let entries: Array<{ b64_json?: string; url?: string }>;
-	if (input.reference) {
-		const form = new FormData();
-		form.append("model", chosen.id);
-		form.append("prompt", prompt);
-		form.append("n", String(count));
-		if (size) form.append("size", size);
-		form.append("image", new Blob([Buffer.from(input.reference.dataBase64, "base64")], { type: input.reference.mimeType }), "reference.png");
-		const response = await fetch(`${base}/images/edits`, {
-			method: "POST",
-			headers: { authorization: `Bearer ${key}` },
-			body: form,
-		});
-		if (!response.ok) throw new Error(`生成失败：HTTP ${response.status} ${await response.text().catch(() => "")}`.trim());
-		entries = ((await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> }).data ?? [];
-	} else {
-		const response = await fetch(`${base}/images/generations`, {
+	const response = input.reference
+		? await (() => {
+			const form = new FormData();
+			form.append("model", chosen.id);
+			form.append("prompt", prompt);
+			form.append("n", String(count));
+			if (size) form.append("size", size);
+			form.append("image", new Blob([Buffer.from(input.reference!.dataBase64, "base64")], { type: input.reference!.mimeType }), "reference.png");
+			return fetch(endpoint, { method: "POST", headers: { authorization: `Bearer ${key}` }, body: form, signal: controller.signal });
+		})()
+		: await fetch(endpoint, {
 			method: "POST",
 			headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
 			body: JSON.stringify({ model: chosen.id, prompt, n: count, ...(size ? { size } : {}), ...(input.quality ? { quality: input.quality } : {}) }),
+			signal: controller.signal,
 		});
-		if (!response.ok) throw new Error(`生成失败：HTTP ${response.status} ${await response.text().catch(() => "")}`.trim());
-		entries = ((await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> }).data ?? [];
-	}
+	if (!response.ok) throw new Error(`生成失败：HTTP ${response.status} ${await response.text().catch(() => "")}`.trim());
+	const entries = ((await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> }).data ?? [];
 	if (entries.length === 0) throw new Error("接口没有返回任何图片");
 
 	await mkdir(imageCacheDir(), { recursive: true });
 	const index = await readIndex();
 	const created: GeneratedImage[] = [];
 	for (const entry of entries) {
-		const { data, mimeType } = await bytesOf(entry);
+		const { data, mimeType } = await bytesOf(entry, controller.signal);
 		const id = newId(mimeType);
 		await writeFile(join(imageCacheDir(), id), data);
 		const record: GeneratedImage = {
@@ -261,6 +271,17 @@ export async function generateImages(input: GenerateInput): Promise<GeneratedIma
 	await writeIndex(index);
 
 	return created;
+	} catch (error) {
+		if (options?.signal?.aborted) throw new Error("图片生成已取消");
+		if (timedOut) {
+			console.warn(`[image-gen] ${chosen.provider}/${chosen.id} 请求超时（${GENERATION_TIMEOUT_MS / 1000}s）：${endpoint}`);
+			throw new Error(`图片生成超时（${GENERATION_TIMEOUT_MS / 1000} 秒）：服务商未返回结果，请检查上游状态或稍后重试`);
+		}
+		throw error;
+	} finally {
+		clearTimeout(timeout);
+		options?.signal?.removeEventListener("abort", abortFromCaller);
+	}
 }
 
 /** 缓存占用（设置页与图片库底部展示） */
