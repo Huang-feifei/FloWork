@@ -132,7 +132,13 @@ export function reduceEvent(s: SessionSlice, event: SessionEvent): Partial<Sessi
 		case "agent_start":
 			return { isRunning: true, subagentCallIds: [] };
 		case "agent_settled":
-			return { isRunning: false, pendingApprovals: [] };
+			return {
+				isRunning: false,
+				pendingApprovals: [],
+				...(event.contextUsage && s.state ? { state: { ...s.state, contextUsage: event.contextUsage } } : {}),
+			};
+		case "context_usage":
+			return s.state ? { state: { ...s.state, contextUsage: event.contextUsage } } : null;
 		case "message_start":
 			return event.message.role === "assistant" ? { streaming: { ...event.message, content: [] } } : null;
 		case "block_start": {

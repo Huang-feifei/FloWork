@@ -1,4 +1,5 @@
 import { useId, useState } from "react";
+import type { CompactionPolicyInfo } from "@shared/protocol";
 import type { SessionUsageView } from "../../lib/usage";
 import { Icon } from "../Icon";
 import "./usage-card.css";
@@ -113,18 +114,24 @@ function UsageParts({ parts, chart, total }: { parts: readonly Part[]; chart: bo
 	);
 }
 
-export function UsageCard({ usage, project, session, onClose }: {
+export function UsageCard({ usage, project, session, compactionPolicy, onCompact, compacting = false, onClose }: {
 	usage: SessionUsageView;
 	project: string;
 	session: string;
+	compactionPolicy?: CompactionPolicyInfo;
+	onCompact?: () => void;
+	compacting?: boolean;
 	onClose: () => void;
 }) {
 	const id = useId();
 	const [view, setView] = useState<"map" | "list">("map");
-	const { latest, modelLabel, percent, remaining, totals } = usage;
-	const capacity = usage.windowSize !== null && usage.windowSize > 0 ? usage.windowSize : null;
+	const { latest, modelLabel, context, totals } = usage;
+	const percent = context.percent;
+	const remaining = context.remaining;
+	const capacity = context.capacity !== null && context.capacity > 0 ? context.capacity : null;
 	const hitRate = latest?.hitRate ?? null;
-	const used = latest?.total ?? null;
+	const used = context.used;
+	const estimated = context.estimated;
 	const overCapacity = used !== null && capacity !== null && used > capacity;
 	const scope = [project, session].filter(Boolean).join(" / ");
 	const parts = latest ? usage.parts : [];
@@ -138,12 +145,14 @@ export function UsageCard({ usage, project, session, onClose }: {
 	const listCaption = capacity === null ? "模型容量未知，仅显示已计量明细。"
 		: mapTotal === null ? "暂无可按容量绘制的明细。"
 			: overCapacity ? "已超出容量；占比按本次已用上下文计算。" : "占比按模型容量计算。";
-	const sizeDetails = `已用：${used === null ? "暂无数据" : `${number.format(used)} token`}；容量：${capacity === null ? "未知" : `${number.format(capacity)} token`}`;
+	const sizeDetails = `已用：${used === null ? "暂无数据" : `${estimated ? "约 " : ""}${number.format(used)} token`}；容量：${capacity === null ? "未知" : `${number.format(capacity)} token`}`;
 	const contextHints = [percent === null ? null : `占用 ${percentLabel(percent)}`, remaining === null ? null : `剩余 ${compactTokens(remaining)}`];
 	let contextNote = contextHints.filter(Boolean).join(" · ") || "暂无占比";
 	if (overCapacity) contextNote = `超出容量 ${number.format(used - capacity)} token`;
 	else if (used === null) contextNote = capacity === null ? "暂无用量，容量未知" : "暂无请求用量";
 	else if (capacity === null) contextNote = "模型容量未知";
+	else if (estimated) contextNote = `估算 · ${contextNote}`;
+	const reachedTrigger = compactionPolicy?.enabled && compactionPolicy.triggerTokens > 0 && (used ?? 0) >= compactionPolicy.triggerTokens;
 	const cost = totals.cost <= 0 ? "—" : totals.cost < 0.0001 ? `<${dollars.format(0.0001)}` : dollars.format(totals.cost);
 
 	return (
@@ -153,9 +162,23 @@ export function UsageCard({ usage, project, session, onClose }: {
 					<h2 id={`${id}-title`}>会话用量</h2>
 					{scope && <p className="fw-usage-scope" title={scope}>{scope}</p>}
 				</div>
-				<button type="button" className="fw-usage-close" onClick={onClose} aria-label="关闭会话用量" title="关闭">
-					<Icon name="x" />
-				</button>
+				<div className="fw-usage-actions">
+					{onCompact && (
+						<button
+							type="button"
+							className="fw-usage-compact"
+							data-suggested={reachedTrigger || undefined}
+							disabled={compacting}
+							title="立即生成摘要并释放上下文；原始记录保留在会话文件中"
+							onClick={onCompact}
+						>
+							{compacting ? "压缩中…" : "压缩上下文"}
+						</button>
+					)}
+					<button type="button" className="fw-usage-close" onClick={onClose} aria-label="关闭会话用量" title="关闭">
+						<Icon name="x" />
+					</button>
+				</div>
 			</header>
 
 			<div className="fw-usage-current">
@@ -179,6 +202,13 @@ export function UsageCard({ usage, project, session, onClose }: {
 						<dd className="fw-usage-metric-note">{hitRate === null ? "最近请求暂无可计算的输入数据" : "缓存读取 / 全部输入"}</dd>
 					</div>
 				</dl>
+				{compactionPolicy && (
+					<p className="fw-usage-compaction-policy">
+						{compactionPolicy.enabled
+							? `自动压缩：空闲约 ${compactTokens(compactionPolicy.triggerTokens)} · 运行中硬上限 ${compactTokens(compactionPolicy.hardTokens)}${reachedTrigger ? " · 已达空闲阈值" : ""}`
+							: "自动压缩已关闭；可手动压缩或输入 /compact"}
+					</p>
+				)}
 			</div>
 
 			<section className="fw-usage-composition" aria-labelledby={`${id}-composition`}>

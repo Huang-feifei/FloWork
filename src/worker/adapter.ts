@@ -3,10 +3,13 @@
  *
  * pi 的类型与事件只在本文件被解读；升级 pi 时优先检查这里。
  */
-import type { AgentSession, AgentSessionEvent, SessionTreeNode as PiTreeNode } from "@earendil-works/pi-coding-agent";
+import { type AgentSession, type AgentSessionEvent, estimateTokens, type SessionTreeNode as PiTreeNode } from "@earendil-works/pi-coding-agent";
+import { readCompactionPolicySettings, resolveCompactionPolicy } from "@shared/compaction-policy";
 import type {
 	ChatMessage,
+	CompactionPolicyInfo,
 	ContentBlock,
+	ContextUsageInfo,
 	ModelInfo,
 	SessionEvent,
 	SessionState,
@@ -148,7 +151,48 @@ export function toModelInfo(raw: unknown): ModelInfo | undefined {
 	};
 }
 
+/**
+ * 上下文占用：pi 在压缩后没有任何新响应时特意返回 tokens=null；
+ * 这里用当前投影估算一份，避免界面在压缩完成后仍显示压缩前的旧占用。
+ */
+export function toContextUsage(session: AgentSession): ContextUsageInfo | undefined {
+	const raw = session.getContextUsage();
+	if (!raw) return undefined;
+	if (typeof raw.tokens === "number" && Number.isFinite(raw.tokens)) {
+		return { tokens: raw.tokens, contextWindow: raw.contextWindow, percent: raw.percent };
+	}
+	let tokens = 0;
+	for (const message of session.messages) {
+		if (message.role === "assistant" && (message.stopReason === "aborted" || message.stopReason === "error")) continue;
+		tokens += estimateTokens(message);
+	}
+	const contextWindow = raw.contextWindow;
+	return {
+		tokens,
+		contextWindow,
+		percent: contextWindow > 0 ? (tokens / contextWindow) * 100 : null,
+		estimated: true,
+	};
+}
+
+export function toCompactionPolicy(session: AgentSession): CompactionPolicyInfo | undefined {
+	const policy = resolveCompactionPolicy(
+		session.model,
+		readCompactionPolicySettings(session.settingsManager.getGlobalSettings()),
+		"idle",
+	);
+	if (!policy) return undefined;
+	return {
+		enabled: policy.enabled,
+		triggerTokens: policy.thresholdTokens,
+		hardTokens: policy.hardThresholdTokens,
+		keepRecentTokens: policy.keepRecentTokens,
+	};
+}
+
 export function toSessionState(session: AgentSession): SessionState {
+	const contextUsage = toContextUsage(session);
+	const compactionPolicy = toCompactionPolicy(session);
 	return {
 		sessionId: session.sessionId,
 		sessionFile: session.sessionFile,
@@ -163,6 +207,8 @@ export function toSessionState(session: AgentSession): SessionState {
 			steering: [...session.getSteeringMessages()],
 			followUp: [...session.getFollowUpMessages()],
 		},
+		...(contextUsage ? { contextUsage } : {}),
+		...(compactionPolicy ? { compactionPolicy } : {}),
 	};
 }
 
@@ -219,6 +265,12 @@ export function toTree(nodes: readonly PiTreeNode[]): SessionTreeNode[] {
  * 把 SDK 的 AgentSessionEvent 转成 FloWork 事件。
  * 与 pi 的 RPC 线上格式一样，流式更新只传 delta，不传累计快照。
  */
+function formatCompactCount(value: number): string {
+	if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(2)}M`;
+	if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+	return String(Math.round(value));
+}
+
 export function toSessionEvents(event: AgentSessionEvent): SessionEvent[] {
 	const e = event as unknown as LooseRecord;
 	switch (event.type) {
@@ -301,18 +353,27 @@ export function toSessionEvents(event: AgentSessionEvent): SessionEvent[] {
 			return [{ type: "session_info_changed", name: typeof e.name === "string" ? e.name : undefined }];
 		case "thinking_level_changed":
 			return [{ type: "thinking_level_changed", level: str(e.level) as ThinkingLevel }];
-		case "compaction_start":
-			return [{ type: "notice", level: "info", text: `正在压缩上下文（${str(e.reason)}）…` }];
-		case "compaction_end":
+		case "compaction_start": {
+			const reason = str(e.reason);
+			const label = reason === "manual" ? "手动" : reason === "threshold" ? "达到阈值" : reason === "overflow" ? "上下文溢出" : "后台";
+			return [{ type: "notice", level: "info", text: `正在压缩上下文（${label}）…` }];
+		}
+		case "compaction_end": {
+			const result = asRecord(e.result);
+			const before = Number(result.tokensBefore);
+			const after = Number(result.estimatedTokensAfter);
+			const range = Number.isFinite(before) && Number.isFinite(after) && before > 0 && after >= 0
+				? `：${formatCompactCount(before)} → ${formatCompactCount(after)}` : "";
 			return [
 				{
 					type: "notice",
 					level: e.errorMessage ? "error" : e.aborted || e.result ? "info" : "warning",
 					text: e.errorMessage ? `上下文压缩失败：${str(e.errorMessage)}`
 						: e.aborted ? "上下文压缩已停止，未写入新摘要"
-							: e.result ? "上下文压缩完成" : "上下文压缩未完成，未写入新摘要",
+							: e.result ? `上下文压缩完成${range}` : "上下文压缩未完成，未写入新摘要",
 				},
 			];
+		}
 		case "auto_retry_start":
 			return [
 				{

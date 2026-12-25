@@ -87,6 +87,48 @@ html[data-theme="dark"] .fw-usage-card {
 
 .fw-usage-header { align-items: flex-start; }
 .fw-usage-heading { min-inline-size: 0; }
+.fw-usage-actions {
+	display: flex;
+	align-items: center;
+	flex: none;
+	gap: 6px;
+}
+
+.fw-usage-compact {
+	height: 28px;
+	padding: 0 9px;
+	border: 1px solid var(--color-border);
+	border-radius: 7px;
+	background: var(--color-panel-2);
+	color: var(--color-fg);
+	font-size: 0.75rem;
+	white-space: nowrap;
+	cursor: pointer;
+}
+
+.fw-usage-compact:hover:not(:disabled) {
+	border-color: var(--color-primary);
+	color: var(--color-primary-strong);
+}
+
+.fw-usage-compact[data-suggested="true"] {
+	border-color: var(--color-primary);
+	background: var(--color-primary-soft, var(--color-highlight));
+}
+
+.fw-usage-compact:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+
+.fw-usage-compaction-policy {
+	margin-block-start: 8px;
+	padding-block-start: 8px;
+	border-block-start: 1px dashed var(--color-border);
+	color: var(--color-muted);
+	font-size: 0.6875rem;
+	line-height: 1.45;
+}
 .fw-usage-heading h2 { font-size: 1rem; font-weight: 650; }
 
 .fw-usage-scope {

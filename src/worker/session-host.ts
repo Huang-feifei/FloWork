@@ -36,9 +36,10 @@ import {
 	type SshHost,
 	type WorkMode,
 } from "@shared/protocol";
+import { readCompactionPolicySettings, resolveCompactionPolicy, type CompactionPolicyMode, type ResolvedCompactionPolicy } from "@shared/compaction-policy";
 import { readSubagentSettings } from "@shared/subagent-settings";
-import { toChatMessage, toContentBlocks, toModelInfo, toSessionEvents, toSessionState, toTree } from "./adapter";
-import { createCompactionExtension } from "./compaction";
+import { toChatMessage, toContentBlocks, toContextUsage, toModelInfo, toSessionEvents, toSessionState, toTree } from "./adapter";
+import { createCompactionExtension, createContextSlimmingExtension } from "./compaction";
 import { createDesignSkillExtension, DESIGN_SKILL_FILE } from "./design-skill";
 import { BROWSER_USE_SKILL, createBrowserUseExtension } from "./browser-use";
 const PROJECT_KNOWLEDGE_SKILL = join(import.meta.dirname, "../../resources/skills/project-knowledge/SKILL.md");
@@ -133,6 +134,13 @@ export class SessionHost {
 	private ops: { target: OpsTarget; info: OpsSessionInfo; backups: BackupLog } | undefined;
 	private checkpointId: string | null = null;
 	private checkpointTitle = "";
+	/** 完整摘要放到空闲后后台执行；期间到来的用户消息在本地排队，完成后再送进 pi。 */
+	private idleCompactionTimer: ReturnType<typeof setTimeout> | undefined;
+	private idleCompactionPromise: Promise<void> | null = null;
+	private flushingPrompts = false;
+	private readonly pendingPrompts: Array<{ message: string; images?: ImageAttachment[]; streamingBehavior?: "steer" | "followUp" }> = [];
+	private compactedSinceLastSettle = false;
+	private lastCompactionAt = 0;
 
 	constructor(
 		private readonly emit: (event: SessionEvent) => void,
@@ -176,6 +184,7 @@ export class SessionHost {
 		const subagentSettings = readSubagentSettings(settingsManager.getGlobalSettings());
 		const extensionFactories = [
 			createCompactionExtension(() => this.session),
+			createContextSlimmingExtension(() => this.session),
 			createFloworkExtension({
 				approve: (req, signal) => this.approve(req, signal),
 				skipWriteDiff: !!ops,
@@ -293,12 +302,175 @@ ${err.extensionPath}` });
 			},
 		});
 		this.unsubscribe = session.subscribe((event) => {
-			for (const out of toSessionEvents(event)) this.emit(out);
+			if (event.type === "agent_start") this.applyCompactionPolicy("active");
+			if (event.type === "compaction_end") {
+				this.lastCompactionAt = Date.now();
+				if ((event as { result?: unknown }).result) this.compactedSinceLastSettle = true;
+				this.schedulePromptFlush();
+			}
+			for (const out of toSessionEvents(event)) {
+				if (out.type === "agent_settled") {
+					// 运行结束后恢复空闲阈值；如果本轮超过空闲线，后台再生成完整摘要。
+					this.applyCompactionPolicy("idle");
+					this.emit({ ...out, contextUsage: toContextUsage(session) });
+					if (this.compactedSinceLastSettle) {
+						this.compactedSinceLastSettle = false;
+						this.changed();
+					}
+					this.scheduleIdleCompaction();
+				} else this.emit(out);
+			}
+			if (event.type === "message_end" || event.type === "compaction_end") {
+				const contextUsage = toContextUsage(session);
+				if (contextUsage) this.emit({ type: "context_usage", contextUsage });
+			}
 			if (event.type === "agent_settled" && this.reloadPending) {
 				this.reloadPending = false;
 				void this.reloadResources();
 			}
 		});
+		this.applyCompactionPolicy(session.isStreaming ? "active" : "idle");
+	}
+
+	private applyCompactionPolicy(mode: CompactionPolicyMode): ResolvedCompactionPolicy | null {
+		const session = this.session;
+		const model = session.model;
+		if (!model) return null;
+		const policy = resolveCompactionPolicy(
+			model,
+			readCompactionPolicySettings(session.settingsManager.getGlobalSettings()),
+			mode,
+		);
+		if (!policy) return null;
+		session.settingsManager.applyOverrides({
+			compaction: {
+				enabled: policy.enabled,
+				reserveTokens: policy.reserveTokens,
+				keepRecentTokens: policy.keepRecentTokens,
+				modelOverrides: {
+					[`${model.provider}/${model.id}`]: {
+						reserveTokens: policy.reserveTokens,
+						keepRecentTokens: policy.keepRecentTokens,
+					},
+				},
+			},
+		});
+		return policy;
+	}
+
+	/** 当前投影里已有 context_edit 删除的记录吗？用于恢复旧会话时一次清理。 */
+	private omitAbortedAttempts(): boolean {
+		const session = this.session;
+		const branch = session.sessionManager.getBranch();
+		const already = new Set(branch.flatMap((entry) => (entry.type === "context_edit" && entry.replacement === null ? [entry.targetId] : [])));
+		const droppedToolCalls = new Set<string>();
+		const aborted: string[] = [];
+		for (const entry of branch) {
+			if (entry.type !== "message" || entry.message.role !== "assistant") continue;
+			if (entry.message.stopReason !== "aborted" && entry.message.stopReason !== "error") continue;
+			for (const block of entry.message.content) {
+				if (block.type !== "toolCall") continue;
+				droppedToolCalls.add(block.id);
+			}
+			aborted.push(entry.id);
+		}
+		if (aborted.length === 0 && droppedToolCalls.size === 0) return false;
+		let appended = false;
+		for (const assistant of aborted) {
+			if (already.has(assistant)) continue;
+			session.sessionManager.appendContextEdit(assistant, null);
+			already.add(assistant);
+			appended = true;
+		}
+		if (droppedToolCalls.size > 0) {
+			for (const entry of branch) {
+				if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
+				if (!droppedToolCalls.has(entry.message.toolCallId) || already.has(entry.id)) continue;
+				session.sessionManager.appendContextEdit(entry.id, null);
+				already.add(entry.id);
+				appended = true;
+			}
+		}
+		if (!appended) return false;
+		session.refreshContext();
+		return true;
+	}
+
+	private schedulePromptFlush(): void {
+		if (this.pendingPrompts.length === 0) return;
+		const timer = setTimeout(() => {
+			void this.flushPendingPrompts();
+		}, 0);
+		timer.unref?.();
+	}
+
+	private scheduleIdleCompaction(): void {
+		if (this.idleCompactionTimer) clearTimeout(this.idleCompactionTimer);
+		this.idleCompactionTimer = setTimeout(() => {
+			this.idleCompactionTimer = undefined;
+			void this.maybeIdleCompact();
+		}, 0);
+		this.idleCompactionTimer.unref?.();
+	}
+
+	/** 仅在本轮回答已结束、用户空闲时调用：后台压缩，不阻塞用户看回答。 */
+	private async maybeIdleCompact(): Promise<void> {
+		const session = this.session;
+		if (session.isStreaming || session.isCompacting || this.idleCompactionPromise) return;
+		if (this.pendingPrompts.length > 0) {
+			await this.flushPendingPrompts();
+			return;
+		}
+		const policy = this.applyCompactionPolicy("idle");
+		if (!policy?.enabled) return;
+		const usage = toContextUsage(session);
+		if (!usage || typeof usage.tokens !== "number" || usage.tokens <= policy.thresholdTokens) return;
+		// 避免刚压完就因估算误差再次摘要。
+		if (Date.now() - this.lastCompactionAt < 30_000) return;
+		this.lastCompactionAt = Date.now();
+		this.idleCompactionPromise = (async () => {
+			try {
+				await session.compact();
+				this.compactedSinceLastSettle = false;
+				this.changed();
+			} catch (error) {
+				this.emit({ type: "notice", level: "error", text: `后台压缩上下文失败：${errorText(error)}` });
+			} finally {
+				this.idleCompactionPromise = null;
+				this.applyCompactionPolicy("idle");
+				void this.flushPendingPrompts();
+			}
+		})();
+		await this.idleCompactionPromise;
+	}
+
+	private async waitUntilStreaming(session: AgentSession, timeoutMs = 1_500): Promise<void> {
+		const started = Date.now();
+		while (!session.isStreaming && !session.isCompacting && Date.now() - started < timeoutMs) {
+			await new Promise((resolve) => setTimeout(resolve, 15));
+		}
+	}
+
+	/** 压缩期间排队的消息，在压缩结束后按顺序补发。 */
+	private async flushPendingPrompts(): Promise<void> {
+		if (this.flushingPrompts || this.pendingPrompts.length === 0) return;
+		this.flushingPrompts = true;
+		try {
+			while (this.pendingPrompts.length > 0) {
+				const session = this.session;
+				if (session.isCompacting || this.idleCompactionPromise) return;
+				const item = this.pendingPrompts.shift()!;
+				try {
+					if (!session.isStreaming) this.applyCompactionPolicy("active");
+					const result = await this.deliverPrompt(item.message, item.images, item.streamingBehavior);
+					if (this.pendingPrompts.length > 0 && result.disposition === "started") await this.waitUntilStreaming(session);
+				} catch (error) {
+					this.emit({ type: "notice", level: "error", text: errorText(error) });
+				}
+			}
+		} finally {
+			this.flushingPrompts = false;
+		}
 	}
 
 	private stateOf(): SessionState {
@@ -435,8 +607,16 @@ ${err.extensionPath}` });
 				this.subagentControls.cancelAll();
 				this.denyAllPending("用户中断了运行");
 				this.extUI.cancelAll();
+				if (this.idleCompactionTimer) { clearTimeout(this.idleCompactionTimer); this.idleCompactionTimer = undefined; }
+				if (this.pendingPrompts.length > 0) {
+					this.pendingPrompts.length = 0;
+					this.emit({ type: "notice", level: "warning", text: "已取消压缩期间排队的消息" });
+				}
 				await session.abort();
+				if (this.omitAbortedAttempts()) this.changed();
 				return null;
+			case "compact":
+				return this.compactContext(command.instructions);
 			case "get_state":
 				return this.stateOf();
 			case "get_messages": {
@@ -478,6 +658,7 @@ ${err.extensionPath}` });
 				const model = session.modelRuntime.getModel(command.provider, command.modelId);
 				if (!model) throw new Error(`找不到模型：${command.provider}/${command.modelId}`);
 				await session.setModel(model);
+				this.applyCompactionPolicy(session.isStreaming ? "active" : "idle");
 				return this.stateOf();
 			}
 			case "set_thinking_level":
@@ -536,13 +717,37 @@ ${err.extensionPath}` });
 				// 凭据与 models.json 由 ModelRuntime 重新加载；settings.json 由 SettingsManager 重新读取
 				await session.settingsManager.reload();
 				await session.modelRuntime.refresh();
+				this.applyCompactionPolicy(session.isStreaming ? "active" : "idle");
 				return this.stateOf();
+		}
+	}
+
+	private async compactContext(instructions?: string): Promise<{ tokensBefore: number; estimatedTokensAfter: number }> {
+		const session = this.session;
+		if (session.isStreaming) throw new Error("请先中断当前任务，再压缩上下文");
+		if (session.isCompacting || this.idleCompactionPromise) throw new Error("上下文正在压缩，请稍候");
+		if (this.idleCompactionTimer) { clearTimeout(this.idleCompactionTimer); this.idleCompactionTimer = undefined; }
+		if (this.omitAbortedAttempts()) this.changed();
+		this.applyCompactionPolicy("idle");
+		const text = typeof instructions === "string" ? instructions.trim().slice(0, 4_000) : "";
+		try {
+			const result = await session.compact(text || undefined);
+			this.compactedSinceLastSettle = false;
+			this.changed();
+			return {
+				tokensBefore: result.tokensBefore,
+				estimatedTokensAfter: result.estimatedTokensAfter ?? toContextUsage(session)?.tokens ?? 0,
+			};
+		} finally {
+			this.applyCompactionPolicy("idle");
+			void this.flushPendingPrompts();
 		}
 	}
 
 	private async reloadResources(): Promise<void> {
 		try {
 			await this.session.reload();
+			this.applyCompactionPolicy(this.session.isStreaming ? "active" : "idle");
 			this.emit({ type: "notice", level: "info", text: "技能与扩展已重新加载" });
 			this.changed();
 		} catch (error) {
@@ -556,6 +761,9 @@ ${err.extensionPath}` });
 		for (const c of session.extensionRunner.getRegisteredCommands()) {
 			out.push({ name: c.invocationName, description: c.description, source: "extension" });
 		}
+		if (!out.some((command) => command.name === "compact")) {
+			out.unshift({ name: "compact", description: "立即压缩当前上下文（保留最近消息，原始记录不删除）", source: "extension" });
+		}
 		for (const t of session.promptTemplates) out.push({ name: t.name, description: t.description, source: "prompt" });
 		for (const s of session.resourceLoader.getSkills().skills) {
 			out.push({ name: `skill:${s.name}`, description: s.description, source: "skill" });
@@ -568,6 +776,44 @@ ${err.extensionPath}` });
 	 * 这里在 pi 接受（或排队、被扩展处理）后立即返回，运行中的错误通过事件上报。
 	 */
 	private prompt(
+		message: string,
+		images: ImageAttachment[] | undefined,
+		streamingBehavior: "steer" | "followUp" | undefined,
+	): Promise<CommandResultMap["prompt"]> {
+		const session = this.session;
+		if (this.idleCompactionTimer) {
+			clearTimeout(this.idleCompactionTimer);
+			this.idleCompactionTimer = undefined;
+		}
+		const trimmed = message.trim();
+		const compactMatch = /^\/compact(?:\s+([\s\S]*))?$/.exec(trimmed);
+		if (compactMatch) {
+			if (session.isStreaming) {
+				this.emit({ type: "notice", level: "warning", text: "请先中断当前任务，再压缩上下文" });
+			} else if (session.isCompacting || this.idleCompactionPromise) {
+				this.emit({ type: "notice", level: "info", text: "上下文正在压缩中，请稍候" });
+			} else {
+				void this.compactContext(compactMatch[1]?.trim()).catch((error: unknown) => {
+					this.emit({ type: "notice", level: "error", text: `上下文压缩失败：${errorText(error)}` });
+				});
+			}
+			return Promise.resolve({ disposition: "handled" });
+		}
+		// pi 在压缩进行中会拒绝 prompt；这里缓存并在压缩结束后按顺序补发。
+		if (session.isCompacting || this.idleCompactionPromise) {
+			this.pendingPrompts.push({ message, images, streamingBehavior });
+			this.emit({ type: "notice", level: "info", text: "正在压缩上下文，消息已排队，完成后自动发送" });
+			return Promise.resolve({ disposition: "queued" });
+		}
+		if (!session.isStreaming) {
+			// 清掉旧会话遗留的半截 aborted assistant，避免它们继续计入模型投影和估算。
+			if (this.omitAbortedAttempts()) this.changed();
+			this.applyCompactionPolicy("active");
+		}
+		return this.deliverPrompt(message, images, streamingBehavior);
+	}
+
+	private deliverPrompt(
 		message: string,
 		images: ImageAttachment[] | undefined,
 		streamingBehavior: "steer" | "followUp" | undefined,
@@ -644,6 +890,8 @@ ${err.extensionPath}` });
 	}
 
 	async dispose(): Promise<void> {
+		if (this.idleCompactionTimer) { clearTimeout(this.idleCompactionTimer); this.idleCompactionTimer = undefined; }
+		this.pendingPrompts.length = 0;
 		this.projectService?.cancelAll();
 		this.subagentControls.cancelAll();
 		this.denyAllPending("会话已关闭");

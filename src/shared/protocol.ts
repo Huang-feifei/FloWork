@@ -171,6 +171,24 @@ export interface QueuedMessages {
 /** 计划模式只读探索；确认计划后进入执行模式，工具审批设置仍然生效。 */
 export type WorkMode = "plan" | "execute";
 
+/** 当前会话上下文占用；pi 在压缩后尚未有新响应时会给出估算值。 */
+export interface ContextUsageInfo {
+	tokens: number | null;
+	contextWindow: number;
+	percent: number | null;
+	estimated?: boolean;
+}
+
+/** 当前模型的动态压缩阈值（由窗口与输出上限计算）。 */
+export interface CompactionPolicyInfo {
+	enabled: boolean;
+	/** 空闲自动压缩触发线 */
+	triggerTokens: number;
+	/** 运行中的安全硬上限：只有超过它 pi 才会做全量摘要 */
+	hardTokens: number;
+	keepRecentTokens: number;
+}
+
 export interface SessionState {
 	workMode?: WorkMode;
 	sessionId: string;
@@ -185,6 +203,10 @@ export interface SessionState {
 	trust?: ProjectTrust;
 	/** 当前排队的消息；pi 在消息被送达时更新 */
 	queue: SessionQueue;
+	/** 当前上下文占用（压缩后或有新消息时更新） */
+	contextUsage?: ContextUsageInfo;
+	/** 动态上下文压缩策略与阈值 */
+	compactionPolicy?: CompactionPolicyInfo;
 	/** 运维会话（SSH 远程主机）：cwd 为远程起始目录 */
 	ops?: OpsSessionInfo;
 }
@@ -353,6 +375,8 @@ export type SessionCommand =
 	/** 按给定顺序重建排队消息（pi 队列是 FIFO，重排通过清空后重新入队实现） */
 	| { type: "reorder_queue"; steering: string[]; followUp: string[] }
 	| { type: "abort" }
+	/** 手动压缩上下文：生成摘要并保留最近消息，原始 JSONL 不删除 */
+	| { type: "compact"; instructions?: string }
 	/** 用户停止一个子任务，或该 runId 对应整批子代理；不打断其他批次。 */
 	| { type: "stop_subagent"; runId: string; taskId?: string }
 	| { type: "get_state" }
@@ -418,6 +442,7 @@ export interface CommandResultMap {
 	clear_queue: QueuedMessages;
 	reorder_queue: SessionQueue;
 	abort: null;
+	compact: { tokensBefore: number; estimatedTokensAfter: number };
 	stop_subagent: { accepted: boolean };
 	get_state: SessionState;
 	get_messages: ChatMessage[];
@@ -518,7 +543,9 @@ export interface ExtUIRequest {
 
 export type SessionEvent =
 	| { type: "agent_start" }
-	| { type: "agent_settled"; aborted: boolean }
+	| { type: "agent_settled"; aborted: boolean; contextUsage?: ContextUsageInfo }
+	/** 上下文占用轻量更新（不重新拉取全部消息） */
+	| { type: "context_usage"; contextUsage: ContextUsageInfo }
 	| { type: "message_start"; message: ChatMessage }
 	| { type: "block_start"; contentIndex: number; kind: BlockKind; toolCallId?: string; toolName?: string }
 	| { type: "block_delta"; contentIndex: number; kind: BlockKind; delta: string }

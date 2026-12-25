@@ -37,10 +37,10 @@ try {
 	} } }));
 	const bundle = join(base, "compaction.mjs");
 	await build({
-		stdin: { contents: 'export * from "./src/worker/compaction.ts"; export * from "./src/worker/session-host.ts";', resolveDir: root, loader: "ts" },
+		stdin: { contents: 'export * from "./src/worker/compaction.ts"; export * from "./src/worker/session-host.ts"; export * from "./src/shared/compaction-policy.ts";', resolveDir: root, loader: "ts" },
 		bundle: true, platform: "node", format: "esm", packages: "external", outfile: bundle, logLevel: "silent", tsconfig: join(root, "tsconfig.node.json"),
 	});
-	const { prepareCompactionInput, createCompactionExtension, SessionHost } = await import(pathToFileURL(bundle).href);
+	const { prepareCompactionInput, createCompactionExtension, createContextSlimmingExtension, planLocalSlimming, resolveCompactionPolicy, readCompactionPolicySettings, SessionHost } = await import(pathToFileURL(bundle).href);
 	const { SessionManager, serializeConversation, convertToLlm } = await import("@earendil-works/pi-coding-agent");
 	const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai");
 	const { streamSimple } = await import("@earendil-works/pi-ai/compat");
@@ -94,6 +94,77 @@ try {
 	assert.doesNotMatch(serializeConversation(convertToLlm(prepared.turnPrefixMessages)), /prefix-reasoning-fixture/);
 	assert.deepEqual(prepareCompactionInput({ ...event(), preparation: { ...event().preparation, messagesToSummarize: [assistant([thinking("only-thinking")])] } }).messagesToSummarize[0].content, []);
 	console.log("✓ 历史与轮次前缀均移除 thinking；正文、工具参数/结果、旧摘要、边界、原始历史不变");
+
+	const abortedCall = { type: "toolCall", id: "aborted-1", name: "read", arguments: { path: "aborted.ts" } };
+	const polluted = event();
+	polluted.preparation = { ...polluted.preparation, messagesToSummarize: [
+		...history,
+		assistant([text("STALE_ABORTED_FRAGMENT"), abortedCall], "aborted"),
+		{ role: "toolResult", toolCallId: "aborted-1", toolName: "read", content: [text("STALE_ABORTED_TOOL_RESULT")], isError: true, timestamp: 0 },
+		assistant([text("STALE_ERROR_FRAGMENT")], "error"),
+	] };
+	const cleanSummaryInput = serializeConversation(convertToLlm(prepareCompactionInput(polluted).messagesToSummarize));
+	assert.doesNotMatch(cleanSummaryInput, /STALE_ABORTED|STALE_ERROR/);
+	assert.ok(cleanSummaryInput.includes("Preserve final decision"));
+	console.log("✓ 摘要输入跳过中断/失败 assistant 及孤立工具结果");
+
+	const policy = resolveCompactionPolicy({ contextWindow: 1_000_000, maxTokens: 393_216 }, { triggerRatio: 0.85 }, "idle");
+	assert.equal(policy.hardThresholdTokens, 590_400);
+	assert.equal(policy.thresholdTokens, 501_840);
+	assert.equal(policy.reserveTokens, 498_160);
+	assert.equal(policy.keepRecentTokens, 30_000);
+	const activePolicy = resolveCompactionPolicy({ contextWindow: 1_000_000, maxTokens: 393_216 }, { triggerRatio: 0.85 }, "active");
+	assert.equal(activePolicy.thresholdTokens, 590_400);
+	assert.equal(activePolicy.reserveTokens, 409_600);
+	const readPolicy = readCompactionPolicySettings({ compaction: { enabled: false }, flowork: { compaction: { triggerRatio: 0.7 } } });
+	assert.equal(readPolicy.enabled, false);
+	assert.equal(readPolicy.triggerRatio, 0.7);
+	assert.equal(resolveCompactionPolicy({ contextWindow: 128_000, maxTokens: 16_384 }, {}, "idle").thresholdTokens, Math.floor(95_232 * 0.85));
+	console.log("✓ 动态阈值：大窗口模型按可用预算 85% 空闲触发 / 运行中硬上限，压缩开关沿用设置");
+
+	const entryOf = (id, message) => ({ sourceEntry: { id, type: "message" }, messages: [message] });
+	const slimEntries = [
+		entryOf("user-old", { role: "user", content: [text("old user constraint")] }),
+		entryOf("assistant-old", { role: "assistant", content: [thinking("old-think"), text("kept answer")], stopReason: "stop" }),
+		entryOf("tool-old", { role: "toolResult", toolCallId: "old", toolName: "read", content: [text("o".repeat(5000)), { type: "image", data: "fixture", mimeType: "image/png" }], isError: false }),
+	];
+	for (let i = 0; i < 6; i++) {
+		slimEntries.push(entryOf(`assistant-recent-${i}`, { role: "assistant", content: [thinking(`recent-think-${i}`), text(`recent answer ${i}`)], stopReason: i === 5 ? "toolUse" : "stop" }));
+		slimEntries.push(entryOf(`tool-recent-${i}`, { role: "toolResult", toolCallId: `recent-${i}`, toolName: "read", content: [text(`recent tool ${i}`)], isError: false }));
+	}
+	const slimDrafts = planLocalSlimming(slimEntries, new Set());
+	assert.deepEqual(slimDrafts.map((draft) => draft.targetId), ["assistant-old", "tool-old"]);
+	assert.deepEqual(slimDrafts[0].replacement.content, [{ type: "text", text: "kept answer" }]);
+	assert.match(slimDrafts[1].replacement.content[0].text, /旧工具输出已截断，共 5000 字符/);
+	assert.match(slimDrafts[1].replacement.content[0].text, /已省略 1 张图片/);
+	assert.equal(planLocalSlimming(slimEntries, new Set(["assistant-old", "tool-old"])).length, 0);
+	const slimHandlers = new Map();
+	const slimBranch = [];
+	const fakeSlimSession = {
+		model,
+		settingsManager: { getGlobalSettings: () => ({ compaction: { enabled: true }, flowork: { compaction: { triggerRatio: 0.85 } } }) },
+		sessionManager: { getBranch: () => slimBranch },
+	};
+	createContextSlimmingExtension(() => fakeSlimSession)({ on: (name, handler) => slimHandlers.set(name, handler) });
+	const slimEvent = (outcome = "completed") => ({
+		outcome,
+		toolResults: outcome === "completed" ? [{}] : [],
+		context: {
+			contextMessages: [{ role: "user", content: [text("T".repeat(85_000 * 4))] }],
+			contextEntries: slimEntries,
+		},
+	});
+	assert.equal((await slimHandlers.get("turn_end")(slimEvent())).entries.length, 2, "超过空闲阈值时 turn_end 返回本地编辑草稿");
+	assert.equal((await slimHandlers.get("turn_end")({ ...slimEvent("aborted"), toolResults: [] })), undefined);
+	const abortedEntry = { sourceEntry: { id: "abort-1", type: "message", message: assistant([text("half"), { ...abortedCall, id: "abort-call" }], "aborted") }, messages: [] };
+	const orphanEntry = { sourceEntry: { id: "orphan-1", type: "message", message: { role: "toolResult", toolCallId: "abort-call", toolName: "read", content: [text("orphan")] } }, messages: [] };
+	const settleResult = await slimHandlers.get("agent_before_settle")({ outcome: "aborted", context: { contextMessages: [], contextEntries: [abortedEntry, orphanEntry] } });
+	assert.deepEqual(settleResult.entries, [
+		{ type: "context_edit", targetId: "abort-1", replacement: null },
+		{ type: "context_edit", targetId: "orphan-1", replacement: null },
+	]);
+	assert.equal(await slimHandlers.get("agent_before_settle")({ outcome: "completed", context: { contextMessages: [], contextEntries: [] } }), undefined);
+	console.log("✓ 边界扩展：turn_end 本地瘦身草稿与 agent_before_settle 中断清理可被 pi 正确调用");
 
 	for (const reason of ["manual", "threshold", "overflow"]) {
 		const fixture = event(true); fixture.reason = reason; fixture.willRetry = reason === "overflow";
@@ -285,6 +356,96 @@ try {
 	assert.ok(normal.some((r) => promptText(r.context).includes("RECENT_THINKING_MUST_SURVIVE")), "正常对话请求不能被精简历史思考的摘要策略污染");
 	assert.equal(networkCalls, 0);
 	console.log("✓ 真实自动阈值压缩成功，后续对话请求继续保留最近思考，零网络 / 零模型调用");
+
+	const abortedManager = SessionManager.create(cwd);
+	abortedManager.appendModelChange(model.provider, model.id);
+	abortedManager.appendThinkingLevelChange("high");
+	abortedManager.appendMessage(user("KEEP_USER_BEFORE_ABORT"));
+	abortedManager.appendMessage(assistant([thinking("aborted thinking"), text("HALF_ABORTED_ANSWER"), abortedCall], "aborted"));
+	abortedManager.appendMessage({ role: "toolResult", toolCallId: abortedCall.id, toolName: abortedCall.name, content: [text("ORPHAN_TOOL_RESULT")], isError: true, timestamp: 0 });
+	abortedManager.appendMessage(user("KEEP_USER_AFTER_ABORT"));
+	const abortedHost = new SessionHost(() => undefined, "auto");
+	hosts.push(abortedHost);
+	await abortedHost.init(cwd, abortedManager.getSessionFile());
+	const abortedFile = abortedManager.getSessionFile();
+	const rawBeforeCleanup = readFileSync(abortedFile, "utf8").trim().split("\n");
+	assert.equal(abortedHost.omitAbortedAttempts(), true);
+	assert.equal(abortedHost.omitAbortedAttempts(), false, "重复清理不能继续追加 context_edit");
+	const projected = abortedHost.session.messages;
+	assert.ok(projected.some((m) => m.role === "user" && JSON.stringify(m.content).includes("KEEP_USER_BEFORE_ABORT")));
+	assert.ok(projected.some((m) => m.role === "user" && JSON.stringify(m.content).includes("KEEP_USER_AFTER_ABORT")));
+	assert.ok(!projected.some((m) => m.role === "assistant" && m.stopReason === "aborted"));
+	assert.ok(!projected.some((m) => m.role === "toolResult" && m.toolCallId === abortedCall.id));
+	const rawAfterCleanup = readFileSync(abortedFile, "utf8").trim().split("\n");
+	assert.deepEqual(rawAfterCleanup.slice(0, rawBeforeCleanup.length), rawBeforeCleanup, "原始 JSONL 完整保留，只追加 context_edit");
+	assert.ok(rawAfterCleanup.slice(rawBeforeCleanup.length).some((line) => JSON.parse(line).type === "context_edit"));
+	console.log("✓ 中断清理：上下文投影省略半截 aborted assistant 与孤立工具结果，原始记录不删");
+
+	const waitFor = async (check, message, timeoutMs = 5000) => {
+		const start = Date.now();
+		while (!check()) {
+			if (Date.now() - start > timeoutMs) throw new Error(`等待超时：${message}`);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		}
+	};
+	const buffered = await startHost();
+	let releaseSummary;
+	const summaryGate = new Promise((resolve) => { releaseSummary = resolve; });
+	buffered.host.session.agent.streamFunction = (target, context, options) => {
+		const isSummary = promptText(context).includes("You are a context summarization assistant.");
+		buffered.requests.push({ target, context, options, isSummary });
+		if (!isSummary) return responseStream(assistant([text("Queued follow-up answered")], "stop", usage));
+		const stream = createAssistantMessageEventStream();
+		void summaryGate.then(() => {
+			stream.push({ type: "done", reason: "stop", message: assistant([text("Buffered manual summary")], "stop", usage) });
+			stream.end();
+		});
+		return stream;
+	};
+	const manualCompacting = buffered.host.handle({ type: "compact" });
+	await waitFor(() => buffered.requests.some((request) => request.isSummary), "手动压缩请求");
+	const queuedResult = await buffered.host.handle({ type: "prompt", message: "QUEUED_DURING_COMPACTION" });
+	assert.equal(queuedResult.disposition, "queued", "压缩进行中收到的消息先在本地排队");
+	assert.ok(buffered.events.some((event) => event.type === "notice" && event.text.includes("消息已排队")));
+	releaseSummary();
+	const compactResult = await manualCompacting;
+	assert.ok(compactResult.tokensBefore > compactResult.estimatedTokensAfter);
+	await waitFor(() => buffered.requests.some((request) => !request.isSummary && promptText(request.context).includes("QUEUED_DURING_COMPACTION")), "压缩结束后补发排队消息");
+	await waitFor(() => !buffered.host.session.isStreaming, "补发消息完成");
+	console.log("✓ 手动压缩期间收到的用户消息本地排队，压缩完成后按顺序补发");
+
+	const idleManager = SessionManager.create(cwd);
+	idleManager.appendModelChange(model.provider, model.id);
+	idleManager.appendThinkingLevelChange("high");
+	idleManager.appendMessage(user("Old task"));
+	idleManager.appendMessage(assistant([thinking("h".repeat(9000 * 28)), text("Old final answer")], "stop"));
+	idleManager.appendMessage(user("IDLE_CURRENT_TASK\n" + "p".repeat(88_000)));
+	const idleHost = new SessionHost((event) => sessionsEvents.push(event), "auto");
+	const sessionsEvents = [];
+	hosts.push(idleHost);
+	await idleHost.init(cwd, idleManager.getSessionFile());
+	const idleFile = idleManager.getSessionFile();
+	const idleSdkEvents = [];
+	idleHost.session.subscribe((event) => idleSdkEvents.push(event));
+	let idleSummaryRequests = 0;
+	let idleNormalRequests = 0;
+	const idleUsage = { ...usage, input: 88_000, output: 0, reasoning: 0, totalTokens: 88_000 };
+	idleHost.session.agent.streamFunction = (target, context, options) => {
+		const isSummary = promptText(context).includes("You are a context summarization assistant.");
+		if (isSummary) idleSummaryRequests++;
+		else idleNormalRequests++;
+		return responseStream(assistant([text(isSummary ? "Idle background summary" : "Idle final answer")], "stop", isSummary ? usage : idleUsage));
+	};
+	await idleHost.handle({ type: "prompt", message: "Finish idle task" });
+	await waitFor(() => idleSdkEvents.some((e) => e.type === "compaction_start"), "空闲后台压缩开始");
+	await waitFor(() => !idleHost.session.isCompacting && readFileSync(idleFile, "utf8").includes('"type":"compaction"'), "空闲后台压缩写入摘要");
+	const settledIndex = idleSdkEvents.findIndex((e) => e.type === "agent_settled");
+	const backgroundStartIndex = idleSdkEvents.findIndex((e) => e.type === "compaction_start" && e.reason === "manual");
+	assert.ok(settledIndex >= 0 && backgroundStartIndex > settledIndex, "回答结束并通知界面后，完整摘要才在后台开始");
+	assert.equal(idleSummaryRequests, 1);
+	assert.ok(idleNormalRequests >= 1);
+	assert.ok(sessionsEvents.some((e) => e.type === "session_changed"));
+	console.log("✓ 空闲后台压缩：回答先完成，超过空闲阈值后再后台摘要，不阻塞当前回答");
 	console.log("COMPACTION REGRESSION OK");
 } finally {
 	for (const host of hosts) await host.dispose();

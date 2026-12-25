@@ -128,7 +128,17 @@ try {
 	assert.equal(noCapacity.percent, null);
 	assert.equal(noCapacity.remaining, null);
 	assert.equal(noCapacity.parts.reduce((sum, part) => sum + part.value, 0), 32055, "容量未知时仅统计已计量明细");
-	console.log("✓ 会话用量卡：最近请求、缓存命中率、面积图构成、剩余容量与分支累计");
+	const compactedView = sessionUsage([user("after compaction"), message], model, {
+		tokens: 4000, contextWindow: 200000, percent: 2, estimated: true,
+	});
+	assert.equal(compactedView.context.used, 4000);
+	assert.equal(compactedView.context.estimated, true);
+	assert.equal(compactedView.context.remaining, 196000);
+	assert.equal(compactedView.percent, 2);
+	assert.ok(compactedView.parts.some((part) => part.key === "used" && part.value === 4000), "压缩后按当前上下文估算，不沿用旧请求的 32k 明细");
+	assert.ok(compactedView.parts.some((part) => part.key === "remaining" && part.value === 196000));
+	assert.ok(!compactedView.parts.some((part) => part.key === "read"), "压缩后旧请求的缓存构成不再冒充当前上下文");
+	console.log("✓ 会话用量卡：最近请求、缓存命中率、面积图构成、剩余容量、分支累计与压缩后上下文估算");
 	assert.equal(networkCalls, 0);
 	console.log("PROMPT CACHE REGRESSION OK（纯内存传输，零网络、零模型调用）");
 } finally {

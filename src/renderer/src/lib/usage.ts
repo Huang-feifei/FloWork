@@ -1,4 +1,4 @@
-import type { ChatMessage, ModelInfo } from "@shared/protocol";
+import type { ChatMessage, ContextUsageInfo, ModelInfo } from "@shared/protocol";
 
 /** SDK 的 input 是未缓存输入；缓存读写都是输入的一部分，必须一并累计。 */
 export function summarizeUsage(messages: readonly ChatMessage[]) {
@@ -30,9 +30,19 @@ export interface SessionUsagePart {
 }
 
 /** Current branch usage for the durable usage card. All counts are tokens; rates are percentages. */
+export interface SessionUsageContext {
+	used: number | null;
+	capacity: number | null;
+	percent: number | null;
+	remaining: number | null;
+	estimated: boolean;
+}
+
 export interface SessionUsageView {
 	modelLabel: string;
 	windowSize: number | null;
+	/** 当前上下文占用（优先取 worker 的投影/估算，不受压缩前旧请求用量影响） */
+	context: SessionUsageContext;
 	latest: {
 		total: number;
 		uncached: number;
@@ -63,7 +73,11 @@ function finiteNonNegative(value: unknown): number {
  * 最近一次有 token 数据的请求用于上下文占用、缓存命中率和构成；
  * 累计值只统计已载入当前分支中带 usage 的 assistant 消息，不与最近一次请求混算。
  */
-export function sessionUsage(messages: readonly ChatMessage[], model?: ModelInfo | null): SessionUsageView {
+export function sessionUsage(
+	messages: readonly ChatMessage[],
+	model?: ModelInfo | null,
+	contextUsage?: ContextUsageInfo | null,
+): SessionUsageView {
 	const totals = summarizeUsage(messages);
 	let requests = 0;
 	let latestUsage: Extract<ChatMessage, { role: "assistant" }>["usage"] | undefined;
@@ -110,12 +124,48 @@ export function sessionUsage(messages: readonly ChatMessage[], model?: ModelInfo
 		if (remaining !== null && remaining > 0) parts.push({ key: "remaining", label: "剩余空间", value: remaining });
 	}
 
+	let contextUsed = latest?.total ?? null;
+	let contextCapacity = windowSize;
+	let contextPercent = percent;
+	let contextRemaining = remaining;
+	let contextEstimated = false;
+	if (contextUsage && Number.isFinite(contextUsage.contextWindow) && contextUsage.contextWindow > 0) {
+		contextCapacity = contextUsage.contextWindow;
+		if (typeof contextUsage.tokens === "number" && Number.isFinite(contextUsage.tokens) && contextUsage.tokens >= 0) {
+			contextUsed = contextUsage.tokens;
+			contextEstimated = contextUsage.estimated === true;
+			contextRemaining = Math.max(0, contextCapacity - contextUsed);
+			contextPercent = (contextUsed / contextCapacity) * 100;
+		}
+	}
+	if (contextUsed !== null && contextCapacity !== null) {
+		contextRemaining = Math.max(0, contextCapacity - contextUsed);
+		contextPercent = (contextUsed / contextCapacity) * 100;
+	}
+	// 压缩/清理后，旧的请求用量明细已不代表当前上下文；只画「当前已用 + 剩余」。
+	if (contextUsed !== null && (contextEstimated || contextUsed !== (latest?.total ?? null))) {
+		parts.length = 0;
+		if (contextUsed > 0) {
+			parts.push({ key: "used", label: contextEstimated ? "已用上下文（估算）" : "已用上下文", value: contextUsed });
+		}
+		if (contextRemaining !== null && contextRemaining > 0) {
+			parts.push({ key: "remaining", label: "剩余空间", value: contextRemaining });
+		}
+	}
+
 	return {
 		modelLabel,
 		windowSize,
+		context: {
+			used: contextUsed,
+			capacity: contextCapacity,
+			percent: contextPercent,
+			remaining: contextRemaining,
+			estimated: contextEstimated,
+		},
 		latest,
-		remaining,
-		percent,
+		remaining: contextRemaining,
+		percent: contextPercent,
 		parts,
 		totals: {
 			input: totals.input,

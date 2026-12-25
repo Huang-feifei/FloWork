@@ -120,7 +120,20 @@ export function PreferencesTab() {
 			assign(next, key, Object.keys(obj).length > 0 ? obj : undefined);
 			return next;
 		});
+	const setFloworkCompaction = (key: string, value: unknown) =>
+		setDraft((prev) => {
+			const next = { ...(prev ?? {}) };
+			const flowork = { ...nested(next, "flowork") };
+			const compaction = { ...nested(flowork, "compaction") };
+			assign(compaction, key, value);
+			assign(flowork, "compaction", Object.keys(compaction).length > 0 ? compaction : undefined);
+			assign(next, "flowork", Object.keys(flowork).length > 0 ? flowork : undefined);
+			return next;
+		});
 
+	const compactionRatioRaw = nested(nested(draft, "flowork"), "compaction").triggerRatio;
+	const compactionRatio = typeof compactionRatioRaw === "number" && Number.isFinite(compactionRatioRaw) ? compactionRatioRaw : 0.85;
+	const compactionEnabled = nested(draft, "compaction").enabled !== false;
 	const defaultModelKey = draft.defaultProvider && draft.defaultModel ? `${str(draft.defaultProvider)}/${str(draft.defaultModel)}` : "";
 	const tools = Array.isArray(draft.defaultTools) ? (draft.defaultTools as string[]) : undefined;
 	const toolsAreModifiers = tools?.some((t) => t.startsWith("+") || t.startsWith("-")) ?? false;
@@ -253,7 +266,7 @@ export function PreferencesTab() {
 					<div className="flex flex-wrap gap-6 border-t border-border pt-4 text-[12.5px]">
 						<div className="flex items-center gap-2.5">
 							<Toggle
-								on={nested(draft, "compaction").enabled !== false}
+								on={compactionEnabled}
 								onChange={(next) => setNested("compaction", "enabled", next ? undefined : false)}
 							/>
 							自动压缩上下文
@@ -272,6 +285,22 @@ export function PreferencesTab() {
 							/>
 							技能注册为 /skill:名称 命令
 						</div>
+					</div>
+					<div className="grid grid-cols-2 gap-4 border-t border-border pt-4">
+						<Field
+							label="自动压缩阈值"
+							hint="按模型可用预算（窗口 − 输出上限 − 16k）的比例计算；运行中只做瞬时旧输出精简，达到安全硬上限才会阻塞摘要。"
+						>
+							<Select
+								disabled={!compactionEnabled}
+								value={String(compactionRatio)}
+								onChange={(e) => setFloworkCompaction("triggerRatio", Number(e.target.value))}
+							>
+								<option value="0.7">较早压缩（70%）</option>
+								<option value="0.85">均衡（85%，默认）</option>
+								<option value="0.95">较晚压缩（95%）</option>
+							</Select>
+						</Field>
 					</div>
 				</div>
 			</SettingsSection>

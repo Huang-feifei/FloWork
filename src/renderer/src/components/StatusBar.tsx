@@ -1,6 +1,6 @@
 /** 底部状态行：项目、会话数、待确认项与用量。 */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, errorText } from "../api/client";
 import { useBrowserOcclusion } from "../lib/browser";
 import { formatTokens } from "../lib/format";
 import { sessionUsage } from "../lib/usage";
@@ -35,11 +35,28 @@ function ProjectServiceStatus({ projectId }: { projectId: string }) {
 
 function Usage({ project }: { project: string }) {
 	const state = useApp((s) => s.state);
+	const handleId = useApp((s) => s.handleId);
 	const messages = useApp((s) => s.messages);
+	const pushNotice = useApp((s) => s.pushNotice);
 	const [open, setOpen] = useState(false);
+	const [compacting, setCompacting] = useState(false);
 	const root = useRef<HTMLDivElement>(null);
 	const trigger = useRef<HTMLButtonElement>(null);
-	const usage = useMemo(() => sessionUsage(messages, state?.model), [messages, state?.model]);
+	const usage = useMemo(
+		() => sessionUsage(messages, state?.model, state?.contextUsage),
+		[messages, state?.model, state?.contextUsage],
+	);
+	const compact = async () => {
+		if (!handleId || compacting) return;
+		setCompacting(true);
+		try {
+			await api.session(handleId, { type: "compact" });
+		} catch (error) {
+			pushNotice("error", errorText(error));
+		} finally {
+			setCompacting(false);
+		}
+	};
 	const totals = usage.totals;
 	const contextPct = usage.percent === null ? null : Math.min(100, Math.max(0, Math.round(usage.percent)));
 	const hasUsage = totals.requests > 0 || usage.latest !== null;
@@ -109,6 +126,9 @@ function Usage({ project }: { project: string }) {
 						usage={usage}
 						project={project}
 						session={state?.sessionName ?? ""}
+						compactionPolicy={state?.compactionPolicy}
+						onCompact={handleId ? () => void compact() : undefined}
+						compacting={compacting}
 						onClose={close}
 					/>
 				</div>
