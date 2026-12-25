@@ -155,6 +155,16 @@ function newId(mimeType: string): string {
 	return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 }
 
+/**
+ * models.json 里的 Base URL 常写成服务根地址（例如 http://host:8310），
+ * OpenAI 兼容图片接口实际在 /v1/images/...；已带版本段（如 /v1）则不重复追加。
+ */
+export function imageGenerationBaseUrl(rawBaseUrl: string): string {
+	const base = rawBaseUrl.trim().replace(/\/+$/, "");
+	if (/\/v\d+(?:[a-z0-9._-]*)?$/i.test(base)) return base;
+	return `${base}/v1`;
+}
+
 /** 接口可能返回 b64_json，也可能返回一个临时 url；两种都支持 */
 async function bytesOf(entry: { b64_json?: string; url?: string }, signal: AbortSignal): Promise<{ data: Buffer; mimeType: string }> {
 	if (entry.b64_json) {
@@ -201,7 +211,7 @@ export async function generateImages(input: GenerateInput, options?: { signal?: 
 	const key = resolveKey(chosen.provider, config.apiKey);
 	if (!key) throw new Error(`供应商 ${chosen.provider} 没有可用的 API Key`);
 
-	const base = config.baseUrl.replace(/\/+$/, "");
+	const base = imageGenerationBaseUrl(config.baseUrl);
 	const endpoint = input.reference ? `${base}/images/edits` : `${base}/images/generations`;
 	const controller = new AbortController();
 	let timedOut = false;
