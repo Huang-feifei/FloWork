@@ -21,8 +21,8 @@ type Preparation = SessionBeforeCompactEvent["preparation"];
 /** fromHook 摘要的文件清单由扩展负责继承，只识别自己的版本标记。 */
 const DETAILS_VERSION = 1;
 
-/** 摘要输入上限：避免把模型配置的巨大输出上限全预留给摘要。 */
-const SUMMARY_MAX_TOKENS = 8_192;
+/** 摘要输出上限：足够容纳长会话摘要，又不会按模型的最大输出上限全部预留。 */
+const SUMMARY_MAX_TOKENS = 16_384;
 
 /**
  * 移除摘要不需要的内容：thinking、中断/失败的半截 assistant 及其孤立工具结果。
@@ -111,10 +111,14 @@ export function createCompactionExtension(getSession: () => AgentSession): Exten
 					? Object.fromEntries(Object.entries(auth.auth.headers).filter((entry): entry is [string, string] => entry[1] !== null))
 					: undefined;
 				const checkedStream: StreamFn = async (target, context, options) => {
-					// 摘要请求限制输出长度；正常对话请求完全不受影响。
-					const limitedOptions = options
-						? { ...options, maxTokens: Math.min(options.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS) }
-						: options;
+					// 摘要请求限制输出长度并压低推理开销：思考模型 high/xhigh 的推理
+					// 会先吃掉输出预算，导致摘要正文还没写完就触发 length/token cap。
+					// 正常对话请求完全不受影响。
+					const limitedOptions = {
+						...(options ?? {}),
+						maxTokens: Math.min(options?.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS),
+						reasoning: "minimal" as const,
+					};
 					const stream = await transport(target, context, limitedOptions);
 					const response = await stream.result();
 					event.signal.throwIfAborted();

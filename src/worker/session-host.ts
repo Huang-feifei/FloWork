@@ -41,6 +41,7 @@ import { readSubagentSettings } from "@shared/subagent-settings";
 import { toChatMessage, toContentBlocks, toContextUsage, toModelInfo, toSessionEvents, toSessionState, toTree } from "./adapter";
 import { createCompactionExtension, createContextSlimmingExtension } from "./compaction";
 import { createDesignSkillExtension, DESIGN_SKILL_FILE } from "./design-skill";
+import { createImageToolsExtension } from "./image-tools";
 import { BROWSER_USE_SKILL, createBrowserUseExtension } from "./browser-use";
 const PROJECT_KNOWLEDGE_SKILL = join(import.meta.dirname, "../../resources/skills/project-knowledge/SKILL.md");
 import { ExtensionUI } from "./extension-ui";
@@ -213,6 +214,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
+			extensionFactories.push(createImageToolsExtension());
 			extensionFactories.push(createBrowserUseExtension(cwd, settingsManager));
 			if (this.projectService) extensionFactories.push(createProjectServiceExtension(this.projectService, () => this.workMode));
 			extensionFactories.push(createProjectMemoryExtension({ review: (message, signal) => this.extUI.reviewMemory(message, signal) }), createMcpExtension(), createDesignSkillExtension());
@@ -434,7 +436,12 @@ ${err.extensionPath}` });
 				this.compactedSinceLastSettle = false;
 				this.changed();
 			} catch (error) {
-				this.emit({ type: "notice", level: "error", text: `后台压缩上下文失败：${errorText(error)}` });
+				// 摘要失败/取消时压缩扩展已发出具体错误或停止提示；pi 会再包一层
+				// “Compaction cancelled”，不要重复弹第二条没有信息量的错误。
+				const message = errorText(error);
+				if (!message.includes("Compaction cancelled")) {
+					this.emit({ type: "notice", level: "error", text: `后台压缩上下文失败：${message}` });
+				}
 			} finally {
 				this.idleCompactionPromise = null;
 				this.applyCompactionPolicy("idle");
@@ -521,6 +528,9 @@ ${err.extensionPath}` });
 
 	private assess(request: ApprovalRequest): ApprovalRisk | undefined {
 		const { risk, reasons, forced } = assessToolCall(request.toolName, request.input);
+		if (!this.ops && (request.toolName === "generate_image" || request.toolName === "edit_image")) {
+			return { level: "write", reasons: ["图片生成/编辑会调用图片服务并可能按张计费，请确认提示词、模型和尺寸"] };
+		}
 		// 本地会话仍按工具名审批；但数据库 / SSH 连接是全局强制确认，必须把风险评估带出来。
 		if (!this.ops && !forced) return undefined;
 		return { level: risk, reasons, ...(forced ? { forced: true } : {}) };
@@ -738,6 +748,14 @@ ${err.extensionPath}` });
 				tokensBefore: result.tokensBefore,
 				estimatedTokensAfter: result.estimatedTokensAfter ?? toContextUsage(session)?.tokens ?? 0,
 			};
+		} catch (error) {
+			// 压缩扩展失败时已通知具体原因；pi 统一抛 Compaction cancelled，
+			// 这里吞掉重复错误，避免界面再弹一条“Compaction cancelled”。
+			if (errorText(error).includes("Compaction cancelled")) {
+				const tokens = toContextUsage(session)?.tokens ?? 0;
+				return { tokensBefore: tokens, estimatedTokensAfter: tokens };
+			}
+			throw error;
 		} finally {
 			this.applyCompactionPolicy("idle");
 			void this.flushPendingPrompts();

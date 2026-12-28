@@ -700,6 +700,7 @@ export const useApp = create<AppState>()((set, get) => {
 						get().refreshFiles();
 					}
 				} else if (isActive && ["write", "edit", "bash", "powershell"].includes(event.toolName)) get().refreshFiles();
+				if (!event.isError && (event.toolName === "generate_image" || event.toolName === "edit_image")) void get().loadImages();
 				const hostKey = event.isError ? hostKeyChangedHost(JSON.stringify(event.result ?? "")) : null;
 				if (hostKey) set({ hostKeyPrompt: hostKey });
 				return;

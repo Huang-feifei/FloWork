@@ -841,6 +841,12 @@ export interface GeneratedImage {
 	createdAt: number;
 	/** 是否用了参考图生成 */
 	edited: boolean;
+	/** 同一张图的编辑版本谱系：首张图片的 rootId 等于自身 id */
+	rootId?: string;
+	/** 编辑来源图片 id */
+	parent?: string;
+	/** 发起生成的会话 id（用于会话内图片版本分组） */
+	sessionId?: string;
 }
 
 export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, GitMethods, CheckpointMethods, KnowledgeMethods, AgentMethods, AutomationMethods, GithubMethods, ReleaseMethods, RemoteAccessMethods, BrowserUseMethods, PortForwardMethods, TerminalExtrasMethods, ProjectServiceMethods {

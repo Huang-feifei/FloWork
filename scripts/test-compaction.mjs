@@ -174,7 +174,8 @@ try {
 		assert.equal(test.requests.length, 2, "分段摘要保留历史 / 前缀两个阶段");
 		assert.equal(test.requests[0].target.maxTokens, 16384);
 		for (const request of test.requests) {
-			assert.equal(request.options.reasoning, "high", "不暗改用户思考档位");
+			assert.equal(request.options.reasoning, "minimal", "摘要使用 minimal 推理，避免思考吃掉输出预算");
+			assert.equal(request.options.maxTokens, 16384, "摘要输出上限为 16k");
 			assert.equal(request.options.signal, fixture.signal);
 			assert.equal(request.options.cacheRetention, "none");
 			assert.ok(request.options.sessionId);
@@ -227,7 +228,7 @@ try {
 	assert.equal(routes, 1);
 	assert.equal(routed.requests[0].target, routedModel);
 	assert.equal(routed.requests[0].target.maxTokens, 6000);
-	assert.equal(routed.requests[0].options.reasoning, "low");
+	assert.equal(routed.requests[0].options.reasoning, "minimal");
 	const routeFailure = makeHook({ selected: { ...model, api: "pi-virtual" }, route: async () => { throw new Error("offline routing failed"); } });
 	assert.deepEqual(await routeFailure.run(event()), { cancel: true }); assert.equal(routeFailure.requests.length, 0);
 	console.log("✓ 虚拟模型先路由，使用实际模型的输出上限与思考等级；路由失败不继续请求");

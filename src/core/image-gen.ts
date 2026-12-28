@@ -7,7 +7,7 @@
  * - 凭据优先级与设置页一致：models.json 的 apiKey（支持 $环境变量名）→ 供应商相关的环境变量；
  * - 不写回任何配置，也不改动项目文件。
  */
-import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { GeneratedImage, ImageModelInfo } from "@shared/protocol";
 import { normalizeImageSize } from "@shared/image-size";
@@ -106,7 +106,42 @@ async function readIndex(): Promise<ImageIndex> {
 
 async function writeIndex(index: ImageIndex): Promise<void> {
 	await mkdir(imageCacheDir(), { recursive: true });
-	await writeFile(indexPath(), `${JSON.stringify(index, null, "\t")}\n`, "utf8");
+	const target = indexPath();
+	const temp = `${target}.${process.pid}.tmp`;
+	await writeFile(temp, `${JSON.stringify(index, null, "\t")}\n`, "utf8");
+	await rename(temp, target);
+}
+
+/**
+ * 主进程与 worker 的图片工具都可能同时修改图片库索引。
+ * 用跨进程排他锁串行化「读索引 → 写文件 → 更新索引」，避免互相覆盖丢记录。
+ */
+async function withIndexLock<T>(fn: () => Promise<T>): Promise<T> {
+	const dir = imageCacheDir();
+	await mkdir(dir, { recursive: true });
+	const lockPath = join(dir, ".index.lock");
+	const deadline = Date.now() + 8_000;
+	let handle: Awaited<ReturnType<typeof open>> | undefined;
+	while (!handle) {
+		try {
+			handle = await open(lockPath, "wx");
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() > deadline) throw error;
+			try {
+				const info = await stat(lockPath);
+				if (Date.now() - info.mtimeMs > 30_000) await rm(lockPath, { force: true });
+			} catch {
+				// 锁刚被释放或已被别的进程清理，直接重试
+			}
+			await new Promise((resolve) => setTimeout(resolve, 25 + Math.floor(Math.random() * 35)));
+		}
+	}
+	try {
+		return await fn();
+	} finally {
+		await handle.close().catch(() => undefined);
+		await rm(lockPath, { force: true }).catch(() => undefined);
+	}
 }
 
 /** 生成记录（新→旧） */
@@ -130,23 +165,27 @@ export async function readImage(id: string): Promise<{ id: string; mimeType: str
 }
 
 export async function removeImage(id: string): Promise<void> {
-	const index = await readIndex();
-	const item = index.items.find((i) => i.id === id);
-	if (!item) return;
-	await rm(join(imageCacheDir(), item.id), { force: true });
-	index.items = index.items.filter((i) => i.id !== id);
-	await writeIndex(index);
+	await withIndexLock(async () => {
+		const index = await readIndex();
+		const item = index.items.find((i) => i.id === id);
+		if (!item) return;
+		await rm(join(imageCacheDir(), item.id), { force: true });
+		index.items = index.items.filter((i) => i.id !== id);
+		await writeIndex(index);
+	});
 }
 
 export async function clearImages(): Promise<{ removed: number }> {
-	const index = await readIndex();
-	let removed = 0;
-	for (const item of index.items) {
-		await rm(join(imageCacheDir(), item.id), { force: true });
-		removed += 1;
-	}
-	await writeIndex({ version: 1, items: [] });
-	return { removed };
+	return withIndexLock(async () => {
+		const index = await readIndex();
+		let removed = 0;
+		for (const item of index.items) {
+			await rm(join(imageCacheDir(), item.id), { force: true });
+			removed += 1;
+		}
+		await writeIndex({ version: 1, items: [] });
+		return { removed };
+	});
 }
 
 /** 新文件名：时间戳 + 随机串，避免同名覆盖 */
@@ -189,6 +228,11 @@ export interface GenerateInput {
 	quality?: "standard" | "hd";
 	count?: number;
 	reference?: { dataBase64: string; mimeType: string };
+	/** 编辑谱系：首张图片的 rootId 等于自身 id */
+	rootId?: string;
+	parent?: string;
+	/** 发起本次生成的会话 id */
+	sessionId?: string;
 }
 
 /** 生成图片：结果写入缓存并追加到索引，返回这次的生成记录 */
@@ -251,36 +295,42 @@ export async function generateImages(input: GenerateInput, options?: { signal?: 
 	const entries = ((await response.json()) as { data?: Array<{ b64_json?: string; url?: string }> }).data ?? [];
 	if (entries.length === 0) throw new Error("接口没有返回任何图片");
 
-	await mkdir(imageCacheDir(), { recursive: true });
-	const index = await readIndex();
-	const created: GeneratedImage[] = [];
-	for (const entry of entries) {
-		const { data, mimeType } = await bytesOf(entry, controller.signal);
-		const id = newId(mimeType);
-		await writeFile(join(imageCacheDir(), id), data);
-		const record: GeneratedImage = {
-			id,
-			prompt,
-			model: chosen.key,
-			size: size === "auto" || !size ? "服务商默认" : size,
-			quality: input.quality ?? "standard",
-			bytes: data.byteLength,
-			createdAt: Date.now(),
-			edited: Boolean(input.reference),
-		};
-		index.items.push(record);
-		created.push(record);
-	}
+	// 先把图片字节下载完，再短暂持锁写文件与索引，避免本地/远端下载期间阻塞其他任务。
+	const downloads: Array<{ data: Buffer; mimeType: string }> = [];
+	for (const entry of entries) downloads.push(await bytesOf(entry, controller.signal));
+	return withIndexLock(async () => {
+		await mkdir(imageCacheDir(), { recursive: true });
+		const index = await readIndex();
+		const created: GeneratedImage[] = [];
+		for (const { data, mimeType } of downloads) {
+			const id = newId(mimeType);
+			await writeFile(join(imageCacheDir(), id), data);
+			const record: GeneratedImage = {
+				id,
+				prompt,
+				model: chosen.key,
+				size: size === "auto" || !size ? "服务商默认" : size,
+				quality: input.quality ?? "standard",
+				bytes: data.byteLength,
+				createdAt: Date.now(),
+				edited: Boolean(input.reference),
+				rootId: input.rootId ?? id,
+				...(input.parent ? { parent: input.parent } : {}),
+				...(input.sessionId ? { sessionId: input.sessionId } : {}),
+			};
+			index.items.push(record);
+			created.push(record);
+		}
 
-	// 超出上限时删最旧的
-	index.items.sort((a, b) => a.createdAt - b.createdAt);
-	while (index.items.length > MAX_CACHED_IMAGES) {
-		const oldest = index.items.shift();
-		if (oldest) await rm(join(imageCacheDir(), oldest.id), { force: true });
-	}
-	await writeIndex(index);
-
-	return created;
+		// 超出上限时删最旧的
+		index.items.sort((a, b) => a.createdAt - b.createdAt);
+		while (index.items.length > MAX_CACHED_IMAGES) {
+			const oldest = index.items.shift();
+			if (oldest) await rm(join(imageCacheDir(), oldest.id), { force: true });
+		}
+		await writeIndex(index);
+		return created;
+	});
 	} catch (error) {
 		if (options?.signal?.aborted) throw new Error("图片生成已取消");
 		if (timedOut) {

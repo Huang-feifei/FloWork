@@ -4,8 +4,9 @@
  *     ⎿  输出前几行
  *        … 还有 N 行（点击展开）
  */
-import { memo, useState } from "react";
-import type { ContentBlock, ImageAttachment } from "@shared/protocol";
+import { memo, useEffect, useState } from "react";
+import type { ContentBlock, GeneratedImage, ImageAttachment } from "@shared/protocol";
+import { api } from "../../api/client";
 import { type ToolRun, useApp } from "../../store";
 import { ImageThumb } from "./ImageThumb";
 import { Spinner } from "./Spinner";
@@ -42,6 +43,9 @@ function describe(name: string, args: Record<string, unknown>, cwd: string | nul
 			return [s("pattern"), s("path") ? shortPath(s("path") as string, cwd) : undefined].filter(Boolean).join(", ");
 		case "ls":
 			return shortPath(s("path") ?? ".", cwd);
+		case "generate_image":
+		case "edit_image":
+			return s("prompt") ?? "";
 		case "subagent": {
 			const agent = s("agent");
 			if (agent) {
@@ -78,6 +82,42 @@ function partialTextOf(value: unknown): string {
 /** 工具结果里的图片（例如 read 读了一张图），单独渲染为缩略图 */
 function imagesOf(content: ContentBlock[] | undefined): ImageAttachment[] {
 	return (content ?? []).filter((b): b is ImageAttachment => b.type === "image");
+}
+
+function generatedImagesOf(details: unknown): GeneratedImage[] {
+	if (!details || typeof details !== "object") return [];
+	const images = (details as { images?: unknown }).images;
+	if (!Array.isArray(images)) return [];
+	return images
+		.filter((item): item is GeneratedImage => !!item && typeof item === "object" && typeof (item as { id?: unknown }).id === "string")
+		.slice(0, 8);
+}
+
+/** 会话里生成的图片只传了图片 id，这里按需从本机缓存读取预览，不把 base64 放进模型上下文。 */
+function GeneratedImageCard({ image }: { image: GeneratedImage }) {
+	const [state, setState] = useState<{ status: "loading" | "ready" | "error"; url?: string }>({ status: "loading" });
+	useEffect(() => {
+		let alive = true;
+		setState({ status: "loading" });
+		void api.images.read(image.id)
+			.then((file) => { if (alive) setState({ status: "ready", url: `data:${file.mimeType};base64,${file.dataBase64}` }); })
+			.catch(() => { if (alive) setState({ status: "error" }); });
+		return () => { alive = false; };
+	}, [image.id]);
+	if (state.status !== "ready" || !state.url) {
+		return <div className="flex h-28 w-40 items-center justify-center rounded-xl border border-border bg-panel-2 text-[12px] text-muted">{state.status === "error" ? "图片已不在本地缓存" : "正在加载图片…"}</div>;
+	}
+	return (
+		<button
+			type="button"
+			title={`${image.prompt}\n${image.model} · ${image.size} · 点击打开图片库`}
+			aria-label={`查看生成的图片：${image.prompt}`}
+			className="overflow-hidden rounded-xl border border-border bg-panel-2 transition-colors hover:border-primary"
+			onClick={() => useApp.getState().setView("gallery")}
+		>
+			<img src={state.url} alt={image.prompt || "生成的图片"} draggable={false} className="block max-h-56 w-auto max-w-full object-contain" />
+		</button>
+	);
 }
 
 function getDiff(details: unknown): string | undefined {
@@ -124,6 +164,7 @@ export const ToolBlock = memo(function ToolBlock({ call, result }: Props) {
 	const diff = getDiff(final?.details);
 	const output = textOf(final?.content) || (status === "running" ? partialTextOf(run?.partialResult) : "");
 	const images = imagesOf(final?.content);
+	const generatedImages = generatedImagesOf(final?.details);
 	const lines = output ? output.split("\n") : [];
 	const summary = describe(call.name, call.arguments, cwd) || argsText || "";
 
@@ -150,13 +191,15 @@ export const ToolBlock = memo(function ToolBlock({ call, result }: Props) {
 				{images.length > 0 ? `读取了 ${images.length} 张图片` : `读取了 ${lines.length} 行`}
 			</span>
 		);
+	} else if (generatedImages.length > 0 && status === "done") {
+		resultLine = <span className="text-muted">已保存 {generatedImages.length} 张图片到本机图片库</span>;
 	} else if (!output && images.length === 0) {
 		resultLine = <span className="text-muted">{status === "error" ? "失败" : "完成，无输出"}</span>;
 	}
 
 	const showFull = expanded || lines.length <= PREVIEW_LINES;
 	const visibleOutput = showFull ? lines : lines.slice(0, PREVIEW_LINES);
-	const collapsible = (call.name === "read" && lines.length > 0) || lines.length > PREVIEW_LINES;
+	const collapsible = generatedImages.length === 0 && ((call.name === "read" && lines.length > 0) || lines.length > PREVIEW_LINES);
 
 	const bullet =
 		status === "running" || status === "pending" ? (
@@ -192,8 +235,13 @@ export const ToolBlock = memo(function ToolBlock({ call, result }: Props) {
 								))}
 							</div>
 						)}
+						{generatedImages.length > 0 && (
+							<div className="mt-2 flex flex-wrap gap-2">
+								{generatedImages.map((image) => <GeneratedImageCard key={image.id} image={image} />)}
+							</div>
+						)}
 						{diff && <DiffView diff={diff} />}
-						{!diff && output && !(call.name === "read" && !expanded) && (
+						{!diff && output && !(call.name === "read" && !expanded) && !(generatedImages.length > 0 && !expanded) && (
 							<pre
 								className={`mt-1 overflow-x-auto font-mono text-[12.5px] leading-[1.7] whitespace-pre-wrap break-all ${
 									status === "error" ? "text-err" : "text-fg/80"
@@ -201,6 +249,11 @@ export const ToolBlock = memo(function ToolBlock({ call, result }: Props) {
 							>
 								{visibleOutput.join("\n")}
 							</pre>
+						)}
+						{generatedImages.length > 0 && output && (
+							<button type="button" onClick={() => setExpanded(!expanded)} className="mt-1 block text-[12.5px] text-primary hover:underline">
+								{expanded ? "收起详情" : "查看图片 ID 与详情"}
+							</button>
 						)}
 						{collapsible && (
 							<button
