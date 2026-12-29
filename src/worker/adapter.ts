@@ -240,24 +240,34 @@ function entryPreview(entry: LooseRecord): { role?: string; preview: string } {
  */
 export function toTree(nodes: readonly PiTreeNode[]): SessionTreeNode[] {
 	const out: SessionTreeNode[] = [];
-	const walk = (list: readonly PiTreeNode[]) => {
-		for (const node of list) {
-			const entry = asRecord(node.entry);
-			const { role, preview } = entryPreview(entry);
-			out.push({
-				id: str(entry.id),
-				parentId: typeof entry.parentId === "string" ? entry.parentId : null,
-				entryType: str(entry.type),
-				role,
-				preview,
-				label: node.label,
-				timestamp: str(entry.timestamp),
-				children: [],
-			});
-			walk(node.children);
+	// 长会话是几千层深的线性链；递归实现会在约 4k+ 条时栈溢出，
+	// 这里用显式栈做前序遍历，输出顺序与递归完全一致。
+	const stack: PiTreeNode[] = [];
+	for (let i = nodes.length - 1; i >= 0; i -= 1) {
+		const node = nodes[i];
+		if (node) stack.push(node);
+	}
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (!node) continue;
+		const entry = asRecord(node.entry);
+		const { role, preview } = entryPreview(entry);
+		out.push({
+			id: str(entry.id),
+			parentId: typeof entry.parentId === "string" ? entry.parentId : null,
+			entryType: str(entry.type),
+			role,
+			preview,
+			label: node.label,
+			timestamp: str(entry.timestamp),
+			children: [],
+		});
+		const children = node.children ?? [];
+		for (let i = children.length - 1; i >= 0; i -= 1) {
+			const child = children[i];
+			if (child) stack.push(child);
 		}
-	};
-	walk(nodes);
+	}
 	return out;
 }
 

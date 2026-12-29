@@ -42,8 +42,10 @@ import { toChatMessage, toContentBlocks, toContextUsage, toModelInfo, toSessionE
 import { createCompactionExtension, createContextSlimmingExtension } from "./compaction";
 import { createDesignSkillExtension, DESIGN_SKILL_FILE } from "./design-skill";
 import { createImageToolsExtension } from "./image-tools";
+import { createSessionHistoryExtension } from "./session-history";
 import { BROWSER_USE_SKILL, createBrowserUseExtension } from "./browser-use";
 const PROJECT_KNOWLEDGE_SKILL = join(import.meta.dirname, "../../resources/skills/project-knowledge/SKILL.md");
+const SESSION_HISTORY_SKILL = join(import.meta.dirname, "../../resources/skills/session-history/SKILL.md");
 import { ExtensionUI } from "./extension-ui";
 import { type ApprovalRequest, createFloworkExtension } from "./flowork-extension";
 import { BackupLog, createOpsExtension, type OpsTarget, probeHostProfile } from "./ops-tools";
@@ -214,6 +216,7 @@ export class SessionHost {
 		if (ops) extensionFactories.push(createOpsExtension(ops.target, () => this.opsProfile, ops.backups));
 		// 子代理与 MCP 服务只在本地会话可用：运维会话的工具在远端，不能把本地子会话或本地 MCP 混入远程。
 		else {
+			extensionFactories.push(createSessionHistoryExtension());
 			extensionFactories.push(createImageToolsExtension());
 			extensionFactories.push(createBrowserUseExtension(cwd, settingsManager));
 			if (this.projectService) extensionFactories.push(createProjectServiceExtension(this.projectService, () => this.workMode));
@@ -225,7 +228,7 @@ export class SessionHost {
 		const services = await createAgentSessionServices({
 			cwd,
 			settingsManager,
-			resourceLoaderOptions: { extensionFactories, additionalSkillPaths: ops ? undefined : [DESIGN_SKILL_FILE, BROWSER_USE_SKILL, PROJECT_KNOWLEDGE_SKILL] },
+			resourceLoaderOptions: { extensionFactories, additionalSkillPaths: ops ? undefined : [DESIGN_SKILL_FILE, BROWSER_USE_SKILL, PROJECT_KNOWLEDGE_SKILL, SESSION_HISTORY_SKILL] },
 		});
 		return {
 			...(await createAgentSessionFromServices({

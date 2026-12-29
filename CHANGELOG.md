@@ -2,6 +2,13 @@
 
 按版本倒序记录。应用在检测到版本与上次运行不同时，会弹窗显示当前版本的条目（见 `src/renderer/src/components/UpdateDialog.tsx`）。
 
+## 1.1.43 — 2026-12-29
+
+- 修复超长会话的调用栈溢出：当前会话超过 4000 条记录、深层线性链时，会话树的 `toTree`、`visibleChildren`、`flattenTree`、`activePath` 递归会触发 `Maximum call stack size exceeded`；现已全部改为显式栈迭代，不再受会话深度限制，并新增 8000 层深会话树回归测试。
+- 新增「历史会话回顾」技能 `session-history`：在新会话中可直接让 Agent 查找并总结之前某个历史会话，再基于交接摘要继续工作。
+- 新增只读工具 `list_past_sessions`（按关键词查找当前项目历史会话，支持 `scope: "all"` 跨项目）与 `read_past_session`（概况 / 压缩摘要按字符分页 / 消息按行分页与角色过滤）；不会把完整 JSONL、thinking、工具输出或图片 base64 塞进上下文，不修改旧会话，计划模式可用。
+- 按用户要求，本次发布提交未运行测试。
+
 ## 1.1.42 — 2026-12-29
 
 - 会话输入框支持直接粘贴或拖入本地文件：从 Windows 资源管理器 Ctrl+C / Ctrl+V、拖拽文件到会话窗口，或点击工具栏新增的回形针「添加文件」按钮多选文件。

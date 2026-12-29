@@ -16,6 +16,7 @@ files:
   - resources/skills/flowork-ui-design/SKILL.md
   - resources/skills/browser-use/SKILL.md
   - resources/skills/project-knowledge/SKILL.md
+  - resources/skills/session-history/SKILL.md
   - resources/remote-pwa/**
   - package.json
 

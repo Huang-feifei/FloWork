@@ -46,6 +46,13 @@ function describe(name: string, args: Record<string, unknown>, cwd: string | nul
 		case "generate_image":
 		case "edit_image":
 			return s("prompt") ?? "";
+		case "list_past_sessions":
+			return s("query") ? `搜索「${s("query")}」` : "最近历史会话";
+		case "read_past_session": {
+			const session = s("session") ?? "";
+			const part = s("part");
+			return [session.length > 18 ? `${session.slice(0, 18)}…` : session, part].filter(Boolean).join(" · ");
+		}
 		case "subagent": {
 			const agent = s("agent");
 			if (agent) {

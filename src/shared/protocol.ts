@@ -236,7 +236,7 @@ export interface OpsSessionInfo {
 export type ApprovalMode = "auto" | "ask_writes" | "ask_all";
 export const DEFAULT_APPROVAL_MODE: ApprovalMode = "ask_writes";
 /** 只读工具：ask_writes 模式下自动执行 */
-export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "read_project_memory"]);
+export const READ_ONLY_TOOLS = new Set(["read", "grep", "find", "ls", "read_project_memory", "list_past_sessions", "read_past_session"]);
 
 export type ApprovalDecision = "allow" | "allow_session" | "deny";
 

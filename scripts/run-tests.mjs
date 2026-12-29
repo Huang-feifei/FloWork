@@ -58,6 +58,8 @@ const SUITES = [
 	{ name: "model-metadata", file: "scripts/test-model-metadata.mjs", needsBuild: false },
 	{ name: "markdown", file: "scripts/test-markdown.mjs", needsBuild: false },
 	{ name: "artifacts", file: "scripts/test-artifacts.mjs", needsBuild: false },
+	{ name: "session-tree", file: "scripts/test-session-tree.mjs", needsBuild: false },
+	{ name: "session-history", file: "scripts/test-session-history.mjs", needsBuild: false },
 	{ name: "session-store", file: "scripts/test-session-store.mjs", needsBuild: false },
 	{ name: "worker-manager", file: "scripts/test-worker-manager.mjs", needsBuild: false },
 	{ name: "project-services", file: "scripts/test-project-services.mjs", needsBuild: false },
