@@ -113,6 +113,12 @@ const backend = new Backend({
 		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
 		return result.canceled ? null : (result.filePaths[0] ?? null);
 	},
+	// 输入框添加附件：多选文件并返回本地路径
+	pickFiles: async () => {
+		const options = { title: "选择要引用的文件", properties: ["openFile" as const, "multiSelections" as const] };
+		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);
+		return result.canceled ? [] : result.filePaths;
+	},
 	pickTransferFile: async () => {
 		const options = { title: "选择要上传的文件", properties: ["openFile" as const] };
 		const result = mainWindow ? await dialog.showOpenDialog(mainWindow, options) : await dialog.showOpenDialog(options);

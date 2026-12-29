@@ -2,7 +2,7 @@
  * 桌面 IPC 桥与窗口控制：通过 contextBridge 暴露受限的主进程能力。
  * 包括自绘标题栏的窗口控制。
  */
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
 import { type ElectronBridge, ELECTRON_CHANNELS } from "@shared/protocol";
 import { BROWSER_CHANNELS, type BrowserBridge, type BrowserState } from "@shared/browser";
 import { DESIGN_PREVIEW_CHANNELS, type DesignPreviewBridge, type DesignPreviewNavigation, type DesignPreviewState } from "@shared/design";
@@ -63,6 +63,9 @@ contextBridge.exposeInMainWorld("floworkDesignPreview", designPreview);
 contextBridge.exposeInMainWorld("floworkNotify", { show: (payload: { title: string; body: string }) => ipcRenderer.invoke("flowork:notify:show", payload) as Promise<void> });
 contextBridge.exposeInMainWorld("floworkBrowser", browser);
 contextBridge.exposeInMainWorld("floworkTransport", transport);
+contextBridge.exposeInMainWorld("floworkFiles", {
+	pathForFile: (file: File) => webUtils.getPathForFile(file),
+});
 contextBridge.exposeInMainWorld("floworkWindow", windowControls);
 contextBridge.exposeInMainWorld("floworkTheme", theme);
 const appUpdate: AppUpdateBridge = {

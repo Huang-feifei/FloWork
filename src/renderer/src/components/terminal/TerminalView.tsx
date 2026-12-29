@@ -214,6 +214,42 @@ function readImageFile(file: File): Promise<ImageAttachment> {
 	});
 }
 
+/** File 对应的本地路径；截图等没有磁盘路径的剪贴板图片返回空串。 */
+function localPathOfFile(file: File): string {
+	try {
+		const path = window.floworkFiles?.pathForFile(file);
+		if (path) return path;
+	} catch {
+		// File 可能不是磁盘文件，或当前环境没有 preload 桥。
+	}
+	const legacy = (file as File & { path?: unknown }).path;
+	return typeof legacy === "string" ? legacy : "";
+}
+
+/** 粘贴事件里的文件：资源管理器复制的文件列表和截图图片都在这里统一取出。 */
+function clipboardFiles(data: DataTransfer | null): File[] {
+	if (!data) return [];
+	const files: File[] = [];
+	const seen = new Set<string>();
+	const add = (file: File) => {
+		const key = `${file.name}:${file.size}:${file.lastModified}:${file.type}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		files.push(file);
+	};
+	for (const file of Array.from(data.files ?? [])) add(file);
+	for (const item of Array.from(data.items ?? [])) {
+		if (item.kind !== "file") continue;
+		const file = item.getAsFile();
+		if (file) add(file);
+	}
+	return files;
+}
+
+function isFileDrag(event: DragEvent): boolean {
+	return Array.from(event.dataTransfer?.types ?? []).includes("Files");
+}
+
 /** 运行中排队等待送达的消息（插话 / 排队）：可拖拽或 ↑↓ 调整顺序，也可一键取回输入框 */
 function QueueList() {
 	const queue = useApp((s) => s.state?.queue);
@@ -356,6 +392,18 @@ function PromptInput({ starter }: { starter: boolean }) {
 	const optimizeSeq = useRef(0);
 	const [optimize, setOptimize] = useState<PromptOptimizeState>({ open: false, loading: false, original: "", result: "", error: "" });
 	const currentState = useApp((s) => s.state);
+	const activeProjectId = useApp((s) => s.activeProjectId);
+	const projects = useApp((s) => s.projects.projects);
+	const activeProject = projects.find((item) => item.id === activeProjectId);
+	const attachRoot = currentState && !currentState.ops && !activeProject?.hostId ? currentState.cwd : null;
+	const canAttach = ready && !!attachRoot && !!currentState?.sessionId;
+	const [attaching, setAttaching] = useState(false);
+	const [dragActive, setDragActive] = useState(false);
+	const attachBusy = useRef(false);
+	const pickBusy = useRef(false);
+	const addFilesRef = useRef<(files: File[]) => Promise<void>>(async () => undefined);
+	const canAttachRef = useRef(canAttach);
+	canAttachRef.current = canAttach;
 	const draft = useApp((s) => s.draft);
 	const draftAppliedSeq = useApp((s) => s.draftAppliedSeq);
 
@@ -449,6 +497,55 @@ function PromptInput({ starter }: { starter: boolean }) {
 		setCursor(e.currentTarget.selectionStart);
 	};
 
+	const appendReferences = (paths: string[]) => {
+		const unique = [...new Set(paths.filter(Boolean))];
+		if (unique.length === 0) return;
+		const tokens = unique.map((path) => `@${path}`).join(" ");
+		setText((prev) => {
+			const base = prev.replace(/\s+$/, "");
+			return `${base ? `${base} ` : ""}${tokens} `;
+		});
+		requestAnimationFrame(() => {
+			const field = ref.current;
+			if (!field) return;
+			field.focus();
+			const end = field.value.length;
+			field.setSelectionRange(end, end);
+			setCursor(end);
+		});
+	};
+
+	const attachPaths = async (paths: string[]) => {
+		if (paths.length === 0) return;
+		if (!canAttach || !attachRoot || !currentState?.sessionId) {
+			pushNotice("warning", currentState?.ops || activeProject?.hostId ? "文件引用目前仅支持本地项目会话。" : "当前会话尚未就绪，暂时无法添加文件。");
+			return;
+		}
+		if (attachBusy.current) return;
+		attachBusy.current = true;
+		setAttaching(true);
+		try {
+			const result = await api.attachFiles(attachRoot, currentState.sessionId, paths);
+			if (result.files.length > 0) {
+				appendReferences(result.files.map((file) => file.path));
+				const copied = result.files.filter((file) => file.copied).length;
+				pushNotice("info", copied > 0
+					? `已引用 ${result.files.length} 个文件，其中 ${copied} 个已复制到会话附件目录`
+					: `已引用 ${result.files.length} 个文件`);
+			}
+			if (result.errors.length > 0) {
+				const preview = result.errors.slice(0, 3).map((item) => `${item.name}：${item.message}`).join("；");
+				const more = result.errors.length > 3 ? `；另有 ${result.errors.length - 3} 个未添加` : "";
+				pushNotice("warning", `${preview}${more}`);
+			}
+		} catch (error) {
+			pushNotice("error", errorText(error));
+		} finally {
+			attachBusy.current = false;
+			setAttaching(false);
+		}
+	};
+
 	const addImageFiles = async (files: File[]) => {
 		const accepted: ImageAttachment[] = [];
 		for (const file of files) {
@@ -465,21 +562,84 @@ function PromptInput({ starter }: { starter: boolean }) {
 		if (accepted.length > 0) setImages([...images, ...accepted]);
 	};
 
-	/** 剪贴板里有图片时接管粘贴（Ctrl+V / 截图后直接粘贴）；纯文本粘贴走浏览器默认行为 */
-	const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-		const items = event.clipboardData?.items;
-		if (!items) return;
-		const files: File[] = [];
-		for (let i = 0; i < items.length; i++) {
-			const item = items[i];
-			if (!item || item.kind !== "file" || !item.type.startsWith("image/")) continue;
-			const file = item.getAsFile();
-			if (file) files.push(file);
+	const addFiles = async (files: File[]) => {
+		if (files.length === 0) return;
+		const paths: string[] = [];
+		const imageFiles: File[] = [];
+		const unreadable: string[] = [];
+		for (const file of files) {
+			const path = localPathOfFile(file);
+			if (path) paths.push(path);
+			else if (file.type.startsWith("image/")) imageFiles.push(file);
+			else unreadable.push(file.name || "文件");
 		}
+		if (imageFiles.length > 0) await addImageFiles(imageFiles);
+		if (paths.length > 0) await attachPaths(paths);
+		if (unreadable.length > 0) {
+			pushNotice("warning", `无法读取文件路径：${unreadable.slice(0, 3).join("、")}${unreadable.length > 3 ? ` 等 ${unreadable.length} 个文件` : ""}。请先把文件保存到本机，或使用「添加文件」。`);
+		}
+	};
+	addFilesRef.current = addFiles;
+
+	const pickFiles = async () => {
+		if (!canAttach || pickBusy.current) return;
+		pickBusy.current = true;
+		try {
+			const paths = await api.pickFiles();
+			if (paths.length > 0) await attachPaths(paths);
+		} catch (error) {
+			pushNotice("error", errorText(error));
+		} finally {
+			pickBusy.current = false;
+		}
+	};
+
+	/** 剪贴板里有文件或图片时接管粘贴；纯文本粘贴走浏览器默认行为 */
+	const onPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+		const files = clipboardFiles(event.clipboardData);
 		if (files.length === 0) return;
 		event.preventDefault();
-		void addImageFiles(files);
+		void addFiles(files);
 	};
+
+	// 拖入文件：整个会话视图都能接收，阻止 Electron 默认打开被拖入的文件。
+	useEffect(() => {
+		let depth = 0;
+		const onDragEnter = (event: DragEvent) => {
+			if (!isFileDrag(event)) return;
+			event.preventDefault();
+			depth += 1;
+			setDragActive(true);
+		};
+		const onDragOver = (event: DragEvent) => {
+			if (!isFileDrag(event)) return;
+			event.preventDefault();
+			if (event.dataTransfer) event.dataTransfer.dropEffect = canAttachRef.current ? "copy" : "none";
+		};
+		const onDragLeave = (event: DragEvent) => {
+			if (!isFileDrag(event)) return;
+			depth = Math.max(0, depth - 1);
+			if (depth === 0) setDragActive(false);
+		};
+		const onDrop = (event: DragEvent) => {
+			if (!isFileDrag(event)) return;
+			event.preventDefault();
+			depth = 0;
+			setDragActive(false);
+			const files = Array.from(event.dataTransfer?.files ?? []);
+			if (files.length > 0) void addFilesRef.current(files);
+		};
+		window.addEventListener("dragenter", onDragEnter);
+		window.addEventListener("dragover", onDragOver);
+		window.addEventListener("dragleave", onDragLeave);
+		window.addEventListener("drop", onDrop);
+		return () => {
+			window.removeEventListener("dragenter", onDragEnter);
+			window.removeEventListener("dragover", onDragOver);
+			window.removeEventListener("dragleave", onDragLeave);
+			window.removeEventListener("drop", onDrop);
+		};
+	}, []);
 
 	const submit = (behavior?: "steer" | "followUp") => {
 		if (!ready) return;
@@ -491,7 +651,13 @@ function PromptInput({ starter }: { starter: boolean }) {
 	};
 
 	return (
-		<div className="fw-composer relative">
+		<div className="fw-composer relative" data-dragging={dragActive || undefined}>
+			{dragActive && (
+				<div className="fw-attach-drop-hint" role="status">
+					<Icon name="paperclip" className="size-4" />
+					<span>{canAttach ? "松开以引用文件（不会把文件内容塞进上下文）" : "松开以添加文件（仅支持本地项目会话）"}</span>
+				</div>
+			)}
 			<SlashMenu menu={menu} onPick={(c) => pickCommand(c.name)} />
 			{capabilityOpen && <CapabilityPanel onPick={(command) => pickCommand(command.name)} onClose={() => setCapabilityOpen(false)} />}
 			{optimize.open && <PromptOptimizePanel state={optimize} onResult={(result) => setOptimize((current) => ({ ...current, result }))} onAdopt={adoptOptimize} onClose={closeOptimize} />}
@@ -597,6 +763,9 @@ function PromptInput({ starter }: { starter: boolean }) {
 					setCursor(next);
 					requestAnimationFrame(() => { field.focus(); field.setSelectionRange(next, next); });
 				}}
+				canAttach={canAttach}
+				attaching={attaching}
+				onAttach={() => void pickFiles()}
 				canSend={ready && (text.trim().length > 0 || images.length > 0)}
 				onSend={() => submit()}
 				capabilityOpen={capabilityOpen}
@@ -666,7 +835,7 @@ function SessionOptions({ starter = false }: { starter?: boolean }) {
 	);
 }
 
-function ComposerToolbar({ starter, canSend, onSend, canMention, onMention, capabilityOpen, onCapability, canOptimize, optimizing, onOptimize }: { starter: boolean; canSend: boolean; onSend: () => void; canMention: boolean; onMention: () => void; capabilityOpen: boolean; onCapability: () => void; canOptimize: boolean; optimizing: boolean; onOptimize: () => void }) {
+function ComposerToolbar({ starter, canSend, onSend, canMention, onMention, canAttach, attaching, onAttach, capabilityOpen, onCapability, canOptimize, optimizing, onOptimize }: { starter: boolean; canSend: boolean; onSend: () => void; canMention: boolean; onMention: () => void; canAttach: boolean; attaching: boolean; onAttach: () => void; capabilityOpen: boolean; onCapability: () => void; canOptimize: boolean; optimizing: boolean; onOptimize: () => void }) {
 	const state = useApp((s) => s.state);
 	const models = useApp((s) => s.models);
 	const isRunning = useApp((s) => s.isRunning);
@@ -676,6 +845,9 @@ function ComposerToolbar({ starter, canSend, onSend, canMention, onMention, capa
 			<div className="fw-composer-options">
 				<button type="button" title="引用项目文件或技能" disabled={!canMention} onClick={onMention} className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-40">
 					<Icon name="at-sign" className="size-4" />
+				</button>
+				<button type="button" title={canAttach ? "添加文件引用（也可直接粘贴或拖入文件）" : "添加文件仅支持本地项目会话"} aria-label="添加文件" disabled={!canAttach || attaching} onClick={onAttach} className="grid size-8 shrink-0 place-items-center rounded-md text-muted hover:bg-panel-2 hover:text-fg focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-40">
+					{attaching ? <Spinner /> : <Icon name="paperclip" className="size-4" />}
 				</button>
 				<button type="button" title="能力面板：技能、模板与扩展" aria-label="输入框能力" aria-expanded={capabilityOpen} disabled={!canMention} onClick={onCapability} className={`fw-capability-trigger ${capabilityOpen ? "is-open" : ""}`}>
 					<Icon name="plus" className="size-4" /><span>能力</span>
@@ -854,7 +1026,7 @@ export function TerminalView() {
 							<SubagentDock key={handleId} />
 							{starter && <div className="fw-start-options"><SessionOptions starter /></div>}
 							<PromptInput starter={starter} />
-							<div className="fw-composer-hints"><span>用 <kbd>@</kbd> 引用文件 · <kbd>/</kbd> 使用命令</span><span><kbd>Enter</kbd> 发送 · <kbd>Shift Enter</kbd> 换行</span></div>
+							<div className="fw-composer-hints"><span>用 <kbd>@</kbd> 引用文件 · 可粘贴/拖入文件 · <kbd>/</kbd> 使用命令</span><span><kbd>Enter</kbd> 发送 · <kbd>Shift Enter</kbd> 换行</span></div>
 							<ExtWidgets placement="belowEditor" />
 						</div>
 					</div>

@@ -21,6 +21,7 @@ const SUITES = [
 	{ name: "workbench-theme", file: "scripts/test-workbench-theme.mjs", needsBuild: false },
 	{ name: "app-update", file: "scripts/test-app-update.mjs", needsBuild: false },
 	{ name: "image-size", file: "scripts/test-image-size.mjs", needsBuild: false },
+	{ name: "attachments", file: "scripts/test-attachments.mjs", needsBuild: false },
 	{ name: "database", file: "scripts/test-database.mjs", needsBuild: false },
 	{ name: "hosts", file: "scripts/test-hosts.mjs", needsBuild: false },
 	{ name: "terminal-layout", file: "scripts/test-terminal-layout.mjs", needsBuild: false },

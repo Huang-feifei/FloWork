@@ -9,6 +9,8 @@ declare global {
 		floworkScreenshot?: boolean;
 		/** Electron IPC，跨桥的载荷是 JSON 字符串 */
 		floworkTransport: ElectronBridge;
+		/** 读取拖拽 / 粘贴得到的 File 对应的本地路径 */
+		floworkFiles?: { pathForFile(file: File): string };
 		floworkBrowser: BrowserBridge;
 		floworkDesignPreview: DesignPreviewBridge;
 		floworkNotify?: { show(payload: { title: string; body: string }): Promise<void> };

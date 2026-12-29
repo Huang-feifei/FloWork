@@ -644,6 +644,21 @@ export interface WorkspaceDirListing {
 	entries: WorkspaceEntry[];
 }
 
+/** 会话输入框的文件引用：只返回路径与元信息，不读取文件内容。 */
+export interface AttachedFileReference {
+	/** 插入输入框的 @ 路径：项目内为相对路径，项目外为附件目录绝对路径（/ 分隔） */
+	path: string;
+	name: string;
+	size: number;
+	/** 是否从项目外复制到会话附件目录 */
+	copied: boolean;
+}
+
+export interface AttachFilesResult {
+	files: AttachedFileReference[];
+	errors: Array<{ name: string; path: string; message: string }>;
+}
+
 /** 服务器状态快照（只读命令，服务状态面板用） */
 export interface HostMonitorSnapshot {
 	probedAt: number;
@@ -851,6 +866,8 @@ export interface GeneratedImage {
 
 export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, DesignMethods, GitMethods, CheckpointMethods, KnowledgeMethods, AgentMethods, AutomationMethods, GithubMethods, ReleaseMethods, RemoteAccessMethods, BrowserUseMethods, PortForwardMethods, TerminalExtrasMethods, ProjectServiceMethods {
 	"app.info": { params: undefined; result: AppInfo };
+	/** 系统对话框多选文件（仅桌面版），用于输入框添加附件引用 */
+	"app.pickFiles": { params: undefined; result: string[] };
 	"app.pickFolder": { params: undefined; result: string | null };
 	/** 系统对话框多选文件夹（仅桌面版） */
 	"app.pickFolders": { params: undefined; result: string[] };
@@ -908,6 +925,8 @@ export interface BackendMethods extends DatabaseMethods, ProjectMemoryMethods, D
 	"workspace.openTerminal": { params: { root: string; path: string }; result: null };
 	/** 为项目根目录起一个只读的本地预览服务，返回可直接在内置浏览器打开的 origin（仅本地项目） */
 	"preview.serve": { params: { root: string }; result: { origin: string } };
+	/** 把本地文件转换为输入框引用：项目内只返回相对路径，项目外复制到会话附件目录后返回绝对路径；不读取文件内容。 */
+	"files.attach": { params: { root: string; sessionId: string; paths: string[] }; result: AttachFilesResult };
 	// ----- 服务器目录：按 hostId + 绝对路径操作，不限定在项目根内 -----
 	/** 列目录；path 省略时从 / 开始 */
 	"server.list": { params: { hostId: string; path?: string }; result: ServerDirListing };

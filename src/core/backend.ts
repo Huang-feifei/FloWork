@@ -17,6 +17,7 @@ import {
 	type SshTestResult,
 } from "@shared/protocol";
 import { imageMimeType, MAX_MARKDOWN_IMAGE_BYTES } from "@shared/image";
+import { attachLocalFiles } from "./attachments";
 import { isDirectory } from "./fs";
 import { DatabaseManager } from "./database";
 import type { DatabaseBrowseParams, DatabaseInput, DatabaseQueryParams } from "@shared/database";
@@ -86,6 +87,8 @@ export interface BackendHost {
 	openTerminal?: (absDir: string) => void;
 	/** 系统原生文件选择对话框（挑选 SSH 私钥） */
 	pickFile?: () => Promise<string | null>;
+	/** 系统原生文件选择对话框（多选，用于输入框附件引用） */
+	pickFiles?: () => Promise<string[]>;
 	/** 远程访问静态页面目录（打包后位于 app.asar/resources/remote-pwa）。 */
 	remoteStaticDir?: string;
 	/** 桌面版远程画面与键鼠输入；测试或非 Windows 环境可不提供。 */
@@ -253,6 +256,9 @@ export class Backend {
 					shell: this.host.shell,
 					ssh: sshBinary(),
 				} satisfies AppInfo;
+			case "app.pickFiles":
+				if (!this.host.pickFiles) throw new Error("当前外壳不支持系统文件对话框");
+				return this.host.pickFiles();
 			case "app.pickFolder":
 				if (!this.host.pickFolder) throw new Error("当前外壳不支持系统文件夹对话框");
 				return this.host.pickFolder();
@@ -573,6 +579,11 @@ export class Backend {
 				const params = rawParams as BackendMethods["preview.serve"]["params"];
 				if (await this.hostOf(params.root)) throw new Error("远程项目暂不支持在浏览器中预览");
 				return this.preview.serve(params.root);
+			}
+			case "files.attach": {
+				const params = rawParams as BackendMethods["files.attach"]["params"];
+				if (await this.hostOf(params.root)) throw new Error("附件引用仅支持本地项目会话");
+				return attachLocalFiles(params.root, params.sessionId, params.paths);
 			}
 			// ----- .vetd 设计画布：项目根来自已登记的本地项目 ID -----
 			case "design.list": {

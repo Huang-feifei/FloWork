@@ -123,8 +123,10 @@ export const api = {
 		saveQuery: (connectionId: string, name: string, sql: string) => call("database.saveQuery", { connectionId, name, sql }),
 		removeQuery: (id: string) => call("database.removeQuery", { id }),
 	},
+	pickFiles: () => call("app.pickFiles", undefined),
 	pickFolder: () => call("app.pickFolder", undefined),
 	pickFolders: () => call("app.pickFolders", undefined),
+	attachFiles: (root: string, sessionId: string, paths: string[]) => call("files.attach", { root, sessionId, paths }),
 	projects: {
 		get: () => call("projects.get", undefined),
 		add: (paths: string[], groupId?: string) => call("projects.add", { paths, groupId }),
